@@ -1,0 +1,11 @@
+body { width: 380px; }
+main { padding: 12px 14px; display: grid; gap: 14px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
+.cw { display: grid; gap: 6px; }
+.cw-item { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; padding: 4px; border-radius: 8px; cursor: pointer; border: 0; background: none; color: inherit; text-align: left; }
+.cw-item:hover { background: var(--hover); }
+.cw-item .thumb { width: 96px; }
+.cw-item .t { font-weight: 600; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.links { justify-content: space-between; }
+.pause { display: flex; gap: 4px; align-items: center; }
+.nudge { margin: 0 0 6px; }

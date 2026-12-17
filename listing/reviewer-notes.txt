@@ -1,0 +1,17 @@
+Notes for the reviewer
+
+No build step, no minified or bundled code: the submitted files are the source. No remote code is loaded.
+
+Data: everything is stored locally (storage.local and IndexedDB). browsingActivity is declared because, for videos the user saves, the add-on sends:
+- the video ID to returnyoutubedislikeapi.com (like/dislike counts; switchable in Settings → Integrations, permission-checked before each call),
+- a 4-character SHA-256 hash prefix of the video ID to sponsor.ajay.app (SponsorBlock segments, DeArrow titles; switchable),
+- the video URL to youtube.com (watch page / oEmbed) for title, length, chapters and availability.
+There is no analytics or telemetry endpoint. The "behaviour log" is local only and is exported only by the user.
+
+How to test
+1. Open any YouTube video, click "Add" under the player (or press Alt+Shift+W).
+2. Open a few more video tabs, click the toolbar button → "Gather YouTube tabs".
+3. Toolbar button → "Open library": the videos appear with their saved positions. Click a chip such as "30 min" in the popup or library for a suggestion.
+4. The Settings tab in the library shows every integration toggle and the data export/delete options.
+
+The extension does not modify YouTube's own behaviour except: a small add button on thumbnails, a button under the player, an optional resume prompt, and (only during a user-started "Fill my evening" run) a 10-second countdown that cancels YouTube's autoplay so the run's next video plays instead.

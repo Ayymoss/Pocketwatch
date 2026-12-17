@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Watch Library</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="library.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Watch Library</h1>
+    <input type="search" id="q" placeholder="Search titles, channels, notes  ( / )" aria-label="Search">
+    <select id="sort" aria-label="Sort">
+      <option value="recent">Most recent</option>
+      <option value="added">Date added (newest)</option>
+      <option value="oldest">Oldest first</option>
+      <option value="length">Length (shortest)</option>
+      <option value="length_desc">Length (longest)</option>
+      <option value="remaining">Time remaining</option>
+      <option value="channel">Channel</option>
+      <option value="liked">Best liked (Return YouTube Dislike)</option>
+    </select>
+    <select id="channel" aria-label="Filter by channel"><option value="">All channels</option></select>
+    <select id="len" aria-label="Filter by length"><option value="">Any length</option></select>
+    <select id="tag" aria-label="Filter by tag" hidden><option value="">All tags</option></select>
+    <select id="added" aria-label="Filter by date added"><option value="">Any time</option></select>
+    <label class="small grp"><input type="checkbox" id="group"> Group by channel</label>
+    <button class="btn" id="layout" title="Switch between list and grid">Grid</button>
+    <button class="btn" id="select" title="Select several videos (x toggles the highlighted one)">Select</button>
+    <button class="btn" id="gather-toggle">Gather tabs</button>
+  </header>
+  <div id="gather-slot" class="gather-slot" hidden></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="continue">Continue watching <span class="n"></span></button>
+    <button role="tab" data-view="queued">Library <span class="n"></span></button>
+    <button role="tab" data-view="completed">Completed <span class="n"></span></button>
+    <button role="tab" data-view="archived">Archive <span class="n"></span></button>
+    <button role="tab" data-view="insights" class="right">Insights</button>
+    <button role="tab" data-view="usage">Feature usage</button>
+    <button role="tab" data-view="settings">Settings</button>
+  </nav>
+  <div id="pick-slot" class="pick-slot"></div>
+  <div id="bulk" class="bulk" hidden></div>
+  <main id="main"></main>
+  <aside id="stats" class="stats small" aria-label="Stats"></aside>
+
+  <script src="../lib/url.js"></script>
+  <script src="../lib/format.js"></script>
+  <script src="../lib/sponsor.js"></script>
+  <script src="../lib/model.js"></script>
+  <script src="../lib/events.js"></script>
+  <script src="../lib/features.js"></script>
+  <script src="../lib/settings.js"></script>
+  <script src="../lib/db.js"></script>
+  <script src="../lib/takeout.js"></script>
+  <script src="../lib/history.js"></script>
+  <script src="../lib/filter.js"></script>
+  <script src="../lib/csv.js"></script>
+  <script src="../lib/insights.js"></script>
+  <script src="../lib/usage.js"></script>
+  <script src="../lib/pick.js"></script>
+  <script src="../lib/series.js"></script>
+  <script src="../lib/evening.js"></script>
+  <script src="common.js"></script>
+  <script src="takeout-flow.js"></script>
+  <script src="pick-ui.js"></script>
+  <script src="settings-view.js"></script>
+  <script src="insights-view.js"></script>
+  <script src="library.js"></script>
+</body>
+</html>

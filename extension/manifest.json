@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "Pocketwatch",
+  "version": "0.2.2",
+  "description": "Turn your pile of open YouTube tabs into a Watch Library. Pick something by the time you have, resume where you left off, and keep series in order.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "pocketwatch@local",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": { "required": ["browsingActivity"] }
+    }
+  },
+  "icons": { "48": "icons/icon.svg", "96": "icons/icon.svg" },
+  "background": {
+    "scripts": [
+      "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/model.js", "lib/session.js", "lib/parse.js",
+      "lib/events.js", "lib/features.js", "lib/settings.js", "lib/db.js", "lib/takeout.js",
+      "bg/store.js", "bg/log.js", "bg/meta.js", "bg/library.js", "bg/gather.js", "bg/takeout-import.js", "bg/tabs.js", "bg/evening.js", "bg/main.js"
+    ]
+  },
+  "permissions": ["storage", "unlimitedStorage", "scripting", "menus", "alarms"],
+  "optional_permissions": ["bookmarks", "downloads"],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "https://i.ytimg.com/*",
+    "https://sponsor.ajay.app/*",
+    "https://returnyoutubedislikeapi.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+      "js": [
+        "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/session.js", "lib/parse.js", "lib/settings.js",
+        "content/selectors.js", "content/core.js", "content/thumbs.js", "content/watch.js", "content/observe.js", "content/shelf.js"
+      ],
+      "css": ["content/content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Pocketwatch",
+    "default_popup": "ui/popup.html",
+    "default_icon": "icons/icon.svg"
+  },
+  "sidebar_action": {
+    "default_title": "Watch Library",
+    "default_panel": "ui/library.html?sidebar=1",
+    "default_icon": "icons/icon.svg",
+    "open_at_install": false
+  },
+  "commands": {
+    "add-and-close": {
+      "suggested_key": { "default": "Alt+Shift+W" },
+      "description": "Add the current YouTube video to the Watch Library and close the tab"
+    },
+    "_execute_sidebar_action": {
+      "description": "Open the Watch Library sidebar"
+    }
+  }
+}

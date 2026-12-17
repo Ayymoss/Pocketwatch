@@ -1,0 +1,67 @@
+[
+ {
+  "header": "YouTube",
+  "title": "Watched Tom & Jerry's \"Best\" Bits",
+  "titleUrl": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+  "subtitles": [
+   {
+    "name": "Sample Channel",
+    "url": "https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  ],
+  "time": "2026-12-17T09:55:38.123Z",
+  "products": [
+   "YouTube"
+  ],
+  "activityControls": [
+   "YouTube watch history"
+  ]
+ },
+ {
+  "header": "YouTube Music",
+  "title": "Watched A Song",
+  "titleUrl": "https://music.youtube.com/watch?v=bbbbbbbbbbb",
+  "subtitles": [
+   {
+    "name": "Band - Topic",
+    "url": "https://www.youtube.com/channel/UCbbbbbbbbbbbbbbbbbbbbbb"
+   }
+  ],
+  "time": "2026-12-16T21:00:00Z",
+  "products": [
+   "YouTube"
+  ]
+ },
+ {
+  "header": "YouTube",
+  "title": "Watched https://www.youtube.com/watch?v=ccccccccccc",
+  "titleUrl": "https://www.youtube.com/watch?v=ccccccccccc",
+  "time": "2026-11-04T15:40:07Z",
+  "products": [
+   "YouTube"
+  ]
+ },
+ {
+  "header": "YouTube",
+  "title": "Watched An advert",
+  "titleUrl": "https://www.youtube.com/watch?v=ddddddddddd",
+  "time": "2026-11-04T15:39:00Z",
+  "products": [
+   "YouTube"
+  ],
+  "details": [
+   {
+    "name": "From Google Ads"
+   }
+  ]
+ },
+ {
+  "header": "YouTube",
+  "title": "Viewed A community post",
+  "titleUrl": "https://www.youtube.com/post/Ugkxabc",
+  "time": "2026-11-03T10:00:00Z",
+  "products": [
+   "YouTube"
+  ]
+ }
+]
