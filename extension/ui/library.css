@@ -7,7 +7,8 @@
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 .tabs .right { margin-left: auto; }
 .tabs .n { font-size: 12px; color: var(--muted); font-weight: 400; }
-main { padding: 12px 16px 80px; max-width: 1200px; }
+main { padding: 12px 24px 80px; }
+.settings, .insights, .usage { margin: 0 auto; }
 .stats { position: fixed; right: 14px; bottom: 10px; opacity: .7; text-align: right; line-height: 1.5; pointer-events: none; }
 .more { margin: 14px auto; display: block; }
 
@@ -40,7 +41,7 @@ body.sidebar .gather-slot { margin: 0 6px 8px; }
 .grp { display: flex; gap: 4px; align-items: center; }
 .group-h { margin: 16px 8px 4px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
 .group-h .small { font-weight: 400; }
-.grid .group-h { grid-column: 1 / -1; }
+.items .group-h { grid-column: 1 / -1; }
 body.sidebar #channel, body.sidebar .grp { display: none; }
 .settings .takeout { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 4px; }
 .settings .takeout h3 { font-size: 14px; margin: 10px 0 4px; }
@@ -96,13 +97,19 @@ body.sidebar .item.selecting .acts { grid-column: 3; }
 .warn { color: var(--danger); }
 body.sidebar [data-view="insights"], body.sidebar [data-view="usage"] { display: none; }
 
-/* series stacks */
-.series-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 12px 0 2px; padding: 6px 10px; border-left: 3px solid var(--bar); background: var(--card, transparent); border-radius: 0 6px 6px 0; }
-.series-h.suggested { border-left-style: dashed; }
-.series-h .series-t { font-weight: 600; }
-.item.series-lead { box-shadow: 4px 4px 0 -1px var(--line), 7px 7px 0 -2px var(--line); }
-.item.in-series { margin-left: 24px; }
-main.grid .item.in-series { margin-left: 0; }
+/* series: one box holds the header and its parts. Folded, it takes one cell like a video;
+   open, it spans the row and lays its parts out with the same columns as the library. */
+.series-box { border: 1px solid var(--line); border-top: 3px solid var(--bar); border-radius: var(--radius); background: var(--panel); padding: 2px 4px 4px; min-width: 0; }
+.series-box.suggested { border-top-style: dashed; }
+.series-box.open { grid-column: 1 / -1; }
+.series-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 6px 8px 4px; }
+.series-h .series-t { font-weight: 600; flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.series-h .small { margin-right: auto; }
+.series-box.open .series-h .series-t { flex-basis: auto; }
+.series-parts { display: grid; gap: 2px; }
+.series-box.open .series-parts { grid-template-columns: var(--cols); }
+.series-box:not(.open) .item.series-lead { box-shadow: 0 4px 0 -1px var(--line), 0 8px 0 -3px var(--line); margin-bottom: 8px; }
+.thumb .part-n { position: absolute; left: 4px; top: 4px; background: var(--bar); color: #fff; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; }
 .item[draggable="true"] { cursor: grab; }
 .item.dragging { opacity: .5; }
 .item.drop-on, .series-h.drop-on { outline: 2px dashed var(--bar); outline-offset: 2px; }

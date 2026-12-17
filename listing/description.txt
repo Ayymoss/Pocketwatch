@@ -1,0 +1,43 @@
+Too many YouTube tabs open "for later"? Pocketwatch gathers them into a Watch Library, remembers how far you got in every video, and helps you pick what to watch next by the time you actually have.
+
+It only adds to YouTube. Middle-click still opens a tab, left-click still plays, and nothing is hidden or rearranged.
+
+Save videos your way
+• An add button on every YouTube thumbnail, and Add / Add & close tab on the watch page (Alt+Shift+W)
+• Right-click any YouTube link on any site → Add to Watch Library
+• Gather YouTube tabs: saves every open video tab, keeping the exact position of each (including hand-made &t= timestamps), then asks before closing anything
+• Import a pasted list of links, a bookmarks folder, or your Google Takeout watch history and playlists
+
+Pick up where you left off
+• Progress is saved as you watch, with a "Resume from 12:34?" prompt when you come back
+• Videos complete themselves near the end (with Undo); SponsorBlock skips don't count as seeks
+• Per-chapter progress and a clickable chapter strip
+
+Decide what to watch
+• I have… 15 min · 30 min · 1 hr · 2 hr+ suggests videos that fit, using time left without sponsor segments at your usual playback speed
+• Surprise me, with reroll
+• Fill my evening: give it a budget ("2 hr" or "until 23:00") and a mood, and it builds a run: continue-watching first, then the next parts of series you've started, then a mix of lengths. Videos play one after another in one tab with a 10-second countdown in between
+• Optional "From your library" row on the YouTube home page (off by default)
+
+Keep the library tidy
+• Continue watching, Library, Completed and Archive views, in a page or the sidebar
+• Search, sort, filter by channel, length, tag or date, and group by channel
+• Series stacks: "Part 2", "Ep 4", "2/6" and description links ("Previous video: …") group a channel's videos into a series in order. Drag to reorder, confirm or reject suggestions, and add the parts you haven't saved yet
+• Tags, notes and bulk actions
+• Videos you haven't touched for months move to Archive on their own (adjustable)
+• A weekly check greys out videos that were deleted or made private, with Wayback and search links
+
+Your data stays yours
+• No account, no server, no analytics. The library, your progress and the activity log are stored in Firefox on your computer
+• Insights on what you save and watch, computed locally
+• Export everything as JSON or CSV at any time; backups are taken before risky operations
+
+What is sent where
+Pocketwatch contacts these services only to fill in details about videos in your library. Each one except YouTube can be switched off in Settings.
+• YouTube (youtube.com, i.ytimg.com): video titles, length, chapters, availability and thumbnails
+• SponsorBlock and DeArrow (sponsor.ajay.app): sponsor segments and community titles. Only a 4-character hash prefix of the video ID is sent, never the ID itself
+• Return YouTube Dislike (returnyoutubedislikeapi.com): like and dislike counts, about once a month per library video. This service needs the video ID
+
+Nothing else leaves your computer. See the privacy policy for details.
+
+Pocketwatch is not affiliated with or endorsed by YouTube or Google. SponsorBlock and DeArrow data are by Ajay Ramachandran and contributors (CC BY-NC-SA 4.0).

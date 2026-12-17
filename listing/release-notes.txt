@@ -1,0 +1,6 @@
+First public release.
+- Watch Library: save from thumbnails, the watch page, right-click, or gather all open video tabs (keeping each position)
+- Resume prompts, per-chapter progress, automatic completion with Undo
+- "I have 30 min", Surprise me, and Fill my evening runs
+- Series stacks from titles and description links, with drag to reorder
+- Google Takeout, bookmark and link-list import; JSON/CSV export; local insights

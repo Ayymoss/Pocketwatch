@@ -84,6 +84,13 @@
     return h;
   }
 
+  /** "Part 2 of 5" on the thumbnail of a video shown inside its series box. */
+  function partBadge(node, g, id) {
+    const thumb = node.querySelector('.thumb');
+    const n = g.ids.indexOf(id);
+    if (thumb && n >= 0) thumb.append(el('span', { class: 'part-n', text: `Part ${n + 1} of ${g.ids.length}` }));
+  }
+
   /** "Add the rest of this series": parts linked from members' descriptions that aren't saved yet. */
   function addRestButton(g) {
     if (!g.missing || !g.missing.length) return null;
@@ -428,19 +435,39 @@
     if (state.sel >= list.length) state.sel = list.length - 1;
     const wrap = el('div', { class: 'items' });
     let lastCh = null;
+    let box = null; // the open series box that following parts go into
     const counts = {};
     if (state.group) for (const r of list) counts[r.channel || ''] = (counts[r.channel || ''] || 0) + 1;
     list.slice(0, state.shown).forEach((r, i) => {
       if (state.group && (r.channel || '') !== lastCh) {
         lastCh = r.channel || '';
         const secs = list.filter((x) => (x.channel || '') === lastCh && !isHist(x)).reduce((a, x) => a + (model.remaining(x, state.settings.sbCategories) || 0), 0);
+        box = null;
         wrap.append(el('h3', { class: 'group-h' }, lastCh || 'Unknown channel', el('span', { class: 'small', text: `${counts[lastCh]} · ${format.human(secs)}` })));
       }
-      if (state.stackOf.has(r.id)) wrap.append(seriesHeader(state.stackOf.get(r.id)));
       const node = isHist(r) ? historyNode(r, i) : itemNode(r, i);
-      if (state.stackChild.has(r.id)) node.classList.add('in-series');
-      else if (state.stackOf.has(r.id)) node.classList.add('series-lead');
       if (state.view !== 'completed') draggable(node, r);
+      if (state.stackOf.has(r.id)) {
+        // a series is one box: its header, then its parts (just the first while folded)
+        const info = state.stackOf.get(r.id);
+        const open = state.openSeries.has(info.g.key);
+        box = el('div', { class: 'series-box' + (open ? ' open' : '') + (info.g.confidence === 'suggested' ? ' suggested' : '') });
+        const parts = el('div', { class: 'series-parts' });
+        box.append(seriesHeader(info), parts);
+        node.classList.add('series-lead');
+        partBadge(node, info.g, r.id);
+        parts.append(node);
+        wrap.append(box);
+        return;
+      }
+      if (state.stackChild.has(r.id) && box) {
+        node.classList.add('in-series');
+        const info = [...state.stackOf.values()].find((x) => x.g.ids.includes(r.id));
+        if (info) partBadge(node, info.g, r.id);
+        box.lastElementChild.append(node);
+        return;
+      }
+      box = null;
       wrap.append(node);
     });
     main.append(wrap);
