@@ -36,7 +36,7 @@ input[type="search"], input[type="number"], select {
 .summary { font-weight: 600; }
 
 /* ---------- items ---------- */
-.items { --cols: repeat(auto-fill, minmax(min(100%, 600px), 1fr)); display: grid; grid-template-columns: var(--cols); grid-auto-flow: row dense; gap: 4px 16px; align-items: start; }
+.items { --cols: repeat(auto-fill, minmax(min(100%, 600px), 1fr)); display: grid; grid-template-columns: var(--cols); gap: 4px 16px; align-items: start; }
 .item { display: grid; grid-template-columns: 168px 1fr auto; gap: 14px; padding: 8px; border-radius: var(--radius); align-items: start; }
 .item:hover, .item.sel { background: var(--hover); }
 .item.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
