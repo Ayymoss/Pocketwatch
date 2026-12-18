@@ -204,10 +204,18 @@
     const { playerTabId } = await browser.storage.session.get('playerTabId');
     // an evening run names its own tab: it always plays there, whatever the reuse setting says
     let reuseId = opts.tabId != null ? opts.tabId : settings.reusePlayerTab && !opts.newTab ? playerTabId : null;
-    // opened from the sidebar or popup while looking at YouTube's home page: play it right there
+    // opened from the sidebar or popup while looking at YouTube's home page, or at a video I've
+    // completed: play it right there (anything else, e.g. a video still in progress, is left alone)
     if (opts.tabId == null && !opts.newTab) {
       const [active] = await browser.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
-      if (active && root.WL.format.surfaceFromUrl(active.url || '') === 'home') reuseId = active.id;
+      const surface = active ? root.WL.format.surfaceFromUrl(active.url || '') : null;
+      if (surface === 'home') reuseId = active.id;
+      else if (surface === 'watch') {
+        const cur = U.videoIdFrom(active.url);
+        const curRec = cur && cur !== id ? await store.get(cur) : null;
+        if (cur === id || (curRec && curRec.status === 'completed')) reuseId = active.id;
+        else if (reuseId === active.id) reuseId = null; // never replace a video I haven't finished
+      }
     }
     if (reuseId != null) {
       try {
