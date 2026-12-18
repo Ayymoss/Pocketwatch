@@ -203,7 +203,12 @@
     let tab = null;
     const { playerTabId } = await browser.storage.session.get('playerTabId');
     // an evening run names its own tab: it always plays there, whatever the reuse setting says
-    const reuseId = opts.tabId != null ? opts.tabId : settings.reusePlayerTab && !opts.newTab ? playerTabId : null;
+    let reuseId = opts.tabId != null ? opts.tabId : settings.reusePlayerTab && !opts.newTab ? playerTabId : null;
+    // opened from the sidebar or popup while looking at YouTube's home page: play it right there
+    if (opts.tabId == null && !opts.newTab) {
+      const [active] = await browser.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+      if (active && root.WL.format.surfaceFromUrl(active.url || '') === 'home') reuseId = active.id;
+    }
     if (reuseId != null) {
       try {
         const t = await browser.tabs.get(reuseId);
