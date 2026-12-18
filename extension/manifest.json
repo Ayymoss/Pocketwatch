@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pocketwatch",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Turn your pile of open YouTube tabs into a Watch Library. Pick something by the time you have, resume where you left off, and keep series in order.",
   "browser_specific_settings": {
     "gecko": {
@@ -14,8 +14,8 @@
   "background": {
     "scripts": [
       "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/model.js", "lib/session.js", "lib/parse.js",
-      "lib/events.js", "lib/features.js", "lib/settings.js", "lib/db.js", "lib/takeout.js",
-      "bg/store.js", "bg/log.js", "bg/meta.js", "bg/library.js", "bg/gather.js", "bg/takeout-import.js", "bg/tabs.js", "bg/evening.js", "bg/main.js"
+      "lib/events.js", "lib/features.js", "lib/settings.js", "lib/db.js", "lib/takeout.js", "lib/ytsync.js",
+      "bg/store.js", "bg/log.js", "bg/meta.js", "bg/library.js", "bg/gather.js", "bg/takeout-import.js", "bg/tabs.js", "bg/evening.js", "bg/ytsync.js", "bg/main.js"
     ]
   },
   "permissions": ["storage", "unlimitedStorage", "scripting", "menus", "alarms"],

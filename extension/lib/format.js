@@ -58,6 +58,7 @@
     if (p.startsWith('/shorts')) return 'shorts';
     if (p.startsWith('/playlist')) return 'playlist';
     if (p.startsWith('/feed/subscriptions')) return 'subscriptions';
+    if (p.startsWith('/feed/history')) return 'history';
     if (/^\/(@|channel\/|c\/|user\/)/.test(p)) return 'channel';
     return 'other';
   }

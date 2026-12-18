@@ -1,6 +1,5 @@
-First public release.
-- Watch Library: save from thumbnails, the watch page, right-click, or gather all open video tabs (keeping each position)
-- Resume prompts, per-chapter progress, automatic completion with Undo
-- "I have 30 min", Surprise me, and Fill my evening runs
-- Series stacks from titles and description links, with drag to reorder
-- Google Takeout, bookmark and link-list import; JSON/CSV export; local insights
+Sync with other devices.
+- Videos you watch on your phone, TV or another computer now update here: Pocketwatch reads your own YouTube watch history (and the red progress bars on thumbnails) and moves those videos forward, or marks them watched at 90%, with Undo
+- Progress only ever moves forward, and an Undo or "Not watched" sticks
+- What you watched elsewhere also appears in Completed → Watch history
+- Can be turned off in Settings → Integrations

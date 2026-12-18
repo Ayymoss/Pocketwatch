@@ -83,7 +83,10 @@
     const logging = !cfg.logPaused && (!groupKey || cfg[groupKey] !== false);
     if (!chunk.length || !logging) return { written: 0, logging };
     const have = new Set(await db.historicalKeys());
-    const toWrite = chunk.filter((w) => !have.has(root.WL.takeout.watchKey(w)));
+    // a watch YouTube history sync already logged (same video, same day) isn't logged twice
+    const synced = new Set((await db.eventsByType('historical_watch')).filter((e) => e.data && e.data.source === 'youtube_history')
+      .map((e) => e.videoId + '@' + root.WL.ytsync.midnight(e.ts)));
+    const toWrite = chunk.filter((w) => !have.has(root.WL.takeout.watchKey(w)) && !synced.has(w.id + '@' + root.WL.ytsync.midnight(w.ts)));
     if (toWrite.length) {
       await db.addEvents(toWrite.map((w) => ({
         ts: w.ts, type: 'historical_watch', schemaVersion: info.v, group: info.group,

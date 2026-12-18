@@ -14,7 +14,7 @@ The behaviour log and the extension's own telemetry live in one append-only Inde
 | `group` | settings group that controls it: `library`, `picking`, `watching`, `interactions`, `tabs`, `searches`, `impressions`, `telemetry` |
 | `sessionId` | browsing session; a new one starts after 30 min with no events |
 | `tabId` | Firefox tab id, or null |
-| `surface` | `home`, `search`, `watch`, `watch_sidebar`, `channel`, `playlist`, `subscriptions`, `shorts`, `end_screen`, `extension_popup`, `extension_sidebar`, `library_page`, `other_site`, `other` (another YouTube page), `background` |
+| `surface` | `home`, `search`, `watch`, `watch_sidebar`, `channel`, `playlist`, `subscriptions`, `history` (youtube.com/feed/history), `shorts`, `end_screen`, `extension_popup`, `extension_sidebar`, `library_page`, `other_site`, `other` (another YouTube page), `background` |
 | `videoId` | YouTube video id, when the event concerns one |
 | `data` | type-specific fields (below) |
 
@@ -28,11 +28,12 @@ for a different meaning. Unknown types are dropped.
 | `video_added` | 1 | `source` (thumb_button, watch_button, watch_add_close, shortcut_add_close, context_menu, gather_tabs, auto_track, takeout_playlist, history, paste, bookmarks, series = "Add the rest of this series"), `created` (false if it was already saved), `positionSec`, `status`, `context` {surface, fromVideoId, referrer} |
 | `video_removed` | 1 | `source` (thumb_menu, watch_menu, library_page, extension_sidebar, undo_add), `status` before removal |
 | `video_restored` | 1 | `source` (undo_remove, undo_reset, …) |
-| `status_changed` | 1 | `from`, `to`, `reason` (ended, threshold, only_outro_left, all_chapters, progress, manual_complete, manual_reset, manual_uncomplete, manual_restore, manual_archive, takeout_watched_elsewhere, auto_archive), `source`; `idleDays` for auto_archive |
+| `status_changed` | 1 | `from`, `to`, `reason` (ended, threshold, only_outro_left, all_chapters, progress, manual_complete, manual_reset, manual_uncomplete, manual_restore, manual_archive, takeout_watched_elsewhere, youtube_history (watched on another device, from YouTube's history or a thumbnail's progress bar), youtube_sync_undo, auto_archive), `source`; `idleDays` for auto_archive; `pct` (YouTube's watched %) for youtube_history |
 | `gather_run` | 1 | `found`, `targeted`, `saved` (new), `already`, `inProgress`, `failed`, `probed` (position read from a loaded tab), `includeActive`, `ms` |
 | `gather_closed` | 1 | `count` closed, `requested` |
 | `export_done` | 1 | `kind` (json, csv, log_jsonl, log_jsonl_gz, log_csv), `count` |
 | `import_done` | 1 | `kind` (json, paste, bookmarks), `added`, `merged` (already in the library), `skipped` |
+| `youtube_sync` | 1 | one read of youtube.com/feed/history: `trigger` (startup, alarm, ui, youtube, manual), `state` (ok, off, skipped, signed_out, consent (YouTube's cookie prompt), other_account, empty, parse_failed, network, http_NNN, error), `items` (videos on the page), `updated`, `completed`, `progressed`, `history` (watches added to history), `gap` (the page didn't reach the previous sync), `hasMore`, `ms` |
 | `takeout_import` | 1 | `files` {watch_html, watch_json, playlist, search, subscriptions, playlist_index, unknown}, `watches` (YouTube), `musicSkipped` (YouTube Music plays, never imported), `newWatches`, `backfilled`, `planned`, `completed`, `playlistAdded`, `playlistExisting`, `ms` |
 | `backup_created` | 1 | `target` (downloads, else IndexedDB), `reason` (downloads_weekly, downloads_manual, before_gather, before_import, before_takeout, before_bulk_delete, schema_migration, before_restore, manual), `count` |
 | `backup_restored` | 1 | `backupId`, `reason`, `count` |
@@ -58,7 +59,7 @@ One watch session = one video in one tab, from navigation to it until navigation
 | type | v | data |
 |---|---|---|
 | `watch_start` | 1 | `source` (library, home, search, watch_sidebar, channel, playlist, subscriptions, end_screen, external, direct, autoplay, youtube_other), `sourceSurface`, `button` (left, middle, new_tab), `referrer` (host, external only), `fromVideoId`, `inLibrary`, `status`, `savedPositionSec`, `durationSec`, `urlStartSec` |
-| `historical_watch` | 1 | imported from Google Takeout watch history; `ts` is when YouTube recorded the watch, `surface` takeout, no session. `imported` true, `source` (takeout_html, takeout_json), `product` (youtube; older versions could also import music, removed in 0.2.2), `title`, `channel`, `channelId`. Kept by log pruning |
+| `historical_watch` | 1 | imported from Google Takeout watch history; `ts` is when YouTube recorded the watch, `surface` takeout, no session. `imported` true, `source` (takeout_html, takeout_json, youtube_history = read from youtube.com/feed/history since 0.2.6: `surface` youtube_history, `imported` false, `ts` midday of the history day (or the sync time for today), `pct` YouTube's watched %), `product` (youtube; older versions could also import music, removed in 0.2.2), `title`, `channel`, `channelId`. Kept by log pruning |
 | `play` | 1 | `positionSec` |
 | `pause` | 1 | `positionSec` |
 | `seek` | 1 | user seek: `from`, `to`, `delta` (seconds). Seeks under 1.5 s are ignored. |

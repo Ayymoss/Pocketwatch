@@ -199,6 +199,7 @@
       // one icon per card: a second link in the same card (e.g. the title) doesn't get its own
       if (!btn) { const card = closest(a, 'card'); if (card && card !== host && card.querySelector('.wl-tb')) continue; }
       if (!id) { if (btn) btn.hidden = true; continue; }
+      harvest(a, host, id);
       if (!btn) { btn = makeButton(host, a, id); processed.set(host, btn); }
       else if (btn.dataset.vid !== id && (btn._anchor === a || !btn._anchor.isConnected || U.videoIdFrom(btn._anchor.getAttribute('href'), location.origin) !== btn.dataset.vid)) {
         // YouTube recycles cards: follow the new video
@@ -207,6 +208,49 @@
     }
     for (const b of buttons) if (!b.isConnected) buttons.delete(b);
     scanMs += performance.now() - t0; scans++;
+  }
+
+  // ---------- YouTube's own progress (any device) for sync: see bg/ytsync.js ----------
+  const sentReading = new Map(); // id(@day) -> pct last sent
+  const pendingReading = new Map();
+  let readingTimer = null;
+  function harvest(a, host, id) {
+    const s = C.getSettings();
+    if (s.ytHistorySync === false) return;
+    const onHistory = C.surface() === 'history';
+    const card = closest(a, 'card') || host;
+    const bar = first(card, 'resumeBar');
+    const w = bar && bar.style && bar.style.width;
+    const pct = w && /%$/.test(w) ? Math.round(parseFloat(w)) : null;
+    let key, item;
+    if (onHistory) {
+      const sec = closest(a, 'historySection');
+      const t = sec && first(sec, 'historySectionTitle');
+      const dayLabel = t ? (t.textContent || '').trim().slice(0, 40) : null;
+      key = id + '@' + dayLabel;
+      if (sentReading.has(key) && sentReading.get(key) === pct) return;
+      const info = cardInfo(a, host);
+      item = { id, pct, dayLabel, title: info.domTitle, channel: info.domChannel, durationSec: info.domDurationSec };
+    } else {
+      // elsewhere only library videos that YouTube says are further along than I have them
+      const st = C.stateOf(id);
+      if (pct == null || !st || st.status === 'completed' || pct <= (st.pct || 0) + 1) return;
+      key = id;
+      if (sentReading.get(key) === pct) return;
+      item = { id, pct };
+    }
+    pendingReading.set(key, item);
+    if (!readingTimer) readingTimer = setTimeout(C.guard('send_readings', sendReadings), 3000);
+  }
+  function sendReadings() {
+    readingTimer = null;
+    if (!pendingReading.size) return;
+    const items = [], keys = [];
+    for (const [k, v] of pendingReading) { items.push(v); keys.push([k, v.pct]); }
+    pendingReading.clear();
+    const source = C.surface() === 'history' ? 'history_page' : 'thumbnail';
+    for (const [k, p] of keys) sentReading.set(k, p);
+    C.send({ type: 'ytItems', source, items, surface: C.surface() }).catch(() => {});
   }
 
   function queueScan() {
@@ -279,6 +323,7 @@
       const q = new URL(location.href).searchParams.get('search_query');
       C.logEvent('search_performed', { query: q || null, length: q ? q.length : 0 });
     }
+    if (s === 'home' || s === 'subscriptions' || s === 'history') C.send({ type: 'ytSync', trigger: 'youtube' }).catch(() => {});
     healthTimer = setTimeout(C.guard('health', () => { healthTimer = null; reportHealth(); reportExtensions(); }), 8000);
   }
   document.addEventListener('yt-navigate-finish', C.guard('navigate', onNavigate));

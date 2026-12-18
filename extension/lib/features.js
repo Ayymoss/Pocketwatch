@@ -27,6 +27,8 @@
     { id: 'view_completed', name: 'View: Completed', surfaces: ['library_page', 'extension_sidebar'], added: '2026-12-17' },
     { id: 'view_archive', name: 'View: Archive', surfaces: ['library_page', 'extension_sidebar'], added: '2026-12-18' },
     { id: 'completed_history', name: 'Completed: watch history (Takeout + this browser) and its filters', surfaces: ['library_page', 'extension_sidebar'], added: '2026-12-18' },
+    { id: 'youtube_sync', name: 'Sync from YouTube watch history (other devices)', surfaces: ['library_page', 'extension_sidebar', 'background'], added: '2026-12-18' },
+    { id: 'youtube_sync_undo', name: 'Undo a YouTube history sync', surfaces: ['library_page', 'extension_sidebar'], added: '2026-12-18' },
     { id: 'history_add', name: 'Add to library from watch history', surfaces: ['library_page', 'extension_sidebar'], added: '2026-12-18' },
     { id: 'popup_time_fit_15', name: 'Popup: I have 15 min', surfaces: ['extension_popup'], added: '2026-12-18' },
     { id: 'popup_time_fit_30', name: 'Popup: I have 30 min', surfaces: ['extension_popup'], added: '2026-12-18' },

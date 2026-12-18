@@ -6,6 +6,7 @@
 
   feature('popup', 'exposed');
   const [records, settings, seriesOv] = await Promise.all([send({ type: 'list' }), send({ type: 'settings' }), send({ type: 'seriesState' })]);
+  send({ type: 'ytSync', trigger: 'ui' }).catch(() => {}); // pick up what I watched on other devices
   const built = WL.series.build(records, seriesOv);
   const nextInSeries = WL.series.nextInSeriesFn(built, records);
   const cw = records.filter((r) => r.status === 'in_progress').sort((a, b) => (b.lastWatchedAt || b.addedAt) - (a.lastWatchedAt || a.addedAt)).slice(0, 3);

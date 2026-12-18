@@ -25,6 +25,8 @@
     root.WL.tabs.init().catch((e) => log.error('tabs_init', e));
     downloadsBackup(false).catch((e) => log.error('downloads_backup', e));
     purgeMusic().catch((e) => log.error('purge_music', e));
+    if (!(await browser.alarms.get('ytsync'))) browser.alarms.create('ytsync', { periodInMinutes: 30, delayInMinutes: 30 });
+    setTimeout(() => root.WL.ytsyncBg.sync('startup'), 20000);
   }
 
   // 0.2.2 dropped YouTube Music: remove Music plays an earlier Takeout import put in the log (once).
@@ -118,6 +120,7 @@
       await log.record({ type: 'tabs_snapshot', data: Object.assign({ windows: wins.length }, c) });
     } else if (a.name === 'meta_kick') meta.sweep().catch((e) => log.error('meta_sweep', e));
     else if (a.name === 'availability') { const s = await store.getSettings(); if (s.availabilityCheck) meta.checkAvailability().catch((e) => log.error('availability', e)); }
+    else if (a.name === 'ytsync') root.WL.ytsyncBg.sync('alarm');
     else if (a.name === 'weekly_backup') downloadsBackup(false).catch((e) => log.error('downloads_backup', e));
     else if (a.name === 'daily') {
       meta.refreshIntegrations(100).then(() => meta.kick()).catch((e) => log.error('integrations_refresh', e)); await library.autoArchive().catch((e) => log.error('auto_archive', e)); await log.prune(); }
@@ -311,6 +314,21 @@
     takeoutApply(m) { return root.WL.takeoutImport.apply(m); },
     takeoutBackfill(m) { return root.WL.takeoutImport.backfill(m); },
     takeoutFinish(m) { return root.WL.takeoutImport.finish(m); },
+    // YouTube history sync (bg/ytsync.js)
+    ytSync(m) { return root.WL.ytsyncBg.sync(m.trigger === 'ui' || m.trigger === 'youtube' ? m.trigger : 'manual', { adoptAccount: !!m.adoptAccount }); },
+    ytSyncStatus() { return root.WL.ytsyncBg.status(); },
+    ytSyncUndo() { return root.WL.ytsyncBg.undo(); },
+    ytSyncDismiss() { return root.WL.ytsyncBg.dismiss(); },
+    ytItems(m) {
+      const source = m.source === 'history_page' ? 'history_page' : 'thumbnail';
+      const items = (Array.isArray(m.items) ? m.items : []).filter((x) => x && U.isValidId(x.id)).slice(0, 300)
+        .map((x) => ({ id: x.id, pct: typeof x.pct === 'number' ? x.pct : null, dayLabel: source === 'history_page' && typeof x.dayLabel === 'string' ? x.dayLabel.slice(0, 40) : null,
+          title: typeof x.title === 'string' ? x.title.slice(0, 300) : null, channel: typeof x.channel === 'string' ? x.channel.slice(0, 200) : null, durationSec: +x.durationSec > 0 ? Math.round(+x.durationSec) : null }));
+      return root.WL.ytsyncBg.ingest(items, { source, surface: m.surface || 'other' }).then(async (r) => {
+        if (source === 'history_page') await root.WL.ytsyncBg.historyScrolled(items);
+        return r;
+      });
+    },
     /** Merge an exported library JSON into the current one (never replaces; keeps the furthest position). */
     async importData(m) {
       const data = m.data;

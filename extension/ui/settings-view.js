@@ -176,6 +176,26 @@
       b.addEventListener('click', async () => { if (await browser.permissions.request({ origins: ['https://returnyoutubedislikeapi.com/*'] })) b.replaceWith(el('p', { class: 'small', text: 'Access granted. Votes arrive over the next day.' })); });
       sections['Integrations'].append(el('p', { class: 'small warn', text: 'Return YouTube Dislike is on, but Firefox has not granted access to its site yet.' }), b);
     });
+    // YouTube history sync: status and Sync now
+    const ysOut = el('span', { class: 'small' });
+    const ysBtn = el('button', { class: 'btn small', text: 'Sync from YouTube history now' });
+    const ysText = (st) => {
+      if (!st || !st.enabled) return 'Off.';
+      const r = st.result || {};
+      const when = r.at ? new Date(r.at).toLocaleString() : 'not yet';
+      const msg = { ok: `read ${r.items} videos, ${r.updated || 0} library videos updated, ${r.history || 0} watches added to history`,
+        signed_out: 'not signed in to YouTube in this Firefox', other_account: 'a different YouTube account is signed in (see the library)',
+        empty: 'your YouTube history page was empty (is watch history paused?)', parse_failed: 'couldn\'t read the history page', consent: 'YouTube is asking about cookies: open YouTube once and answer it', network: 'offline' }[r.state] || r.state || '';
+      return `Last sync: ${when}${msg ? ' · ' + msg : ''}${st.gapSince ? ' · history before ' + WL.format.dateShort(st.gapSince) + ' not reached yet' : ''}`;
+    };
+    send({ type: 'ytSyncStatus' }).then((st) => { ysOut.textContent = ysText(st); });
+    ysBtn.addEventListener('click', async () => {
+      feature('youtube_sync', 'used', { manual: true });
+      ysBtn.disabled = true; ysOut.textContent = 'Syncing…';
+      await send({ type: 'ytSync', trigger: 'manual' });
+      ysBtn.disabled = false; ysOut.textContent = ysText(await send({ type: 'ytSyncStatus' }));
+    });
+    sections['Integrations'].append(el('div', { class: 'row' }, ysBtn, ysOut));
     const avBtn = el('button', { class: 'btn small', text: 'Check availability now' });
     avBtn.addEventListener('click', async () => {
       feature('availability_check', 'used', { manual: true });

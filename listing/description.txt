@@ -6,6 +6,7 @@ Save videos your way
 • An add button on every YouTube thumbnail, and Add / Add & close tab on the watch page (Alt+Shift+W)
 • Right-click any YouTube link on any site → Add to Watch Library
 • Gather YouTube tabs: saves every open video tab, keeping the exact position of each (including hand-made &t= timestamps), then asks before closing anything
+• Watched something on your phone or TV? Pocketwatch reads your own YouTube watch history and moves those videos forward (or marks them watched, with Undo)
 • Import a pasted list of links, a bookmarks folder, or your Google Takeout watch history and playlists
 
 Pick up where you left off

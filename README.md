@@ -17,8 +17,14 @@ items listed under "Not built" below.
   segments are ignored.
 
 **The library** (page and sidebar): Continue watching, Library, Completed and Archive
-- **Completed is one timeline**: what you finished here, plus your YouTube watch history from Takeout and
-  this browser. Chips switch between Everything, Finished in library and Watch history. YouTube Music
+- **Other devices** (since 0.2.6): Pocketwatch reads your YouTube watch history (youtube.com/feed/history, your
+  signed-in session) on startup, every 30 minutes and when you open the library or YouTube, plus the red progress
+  bars YouTube puts on thumbnails. Progress only moves forward; 90%+ watched elsewhere completes the video, and a
+  notice in the library offers Undo. If you were away long enough that one page of history doesn't reach back,
+  the library says so: open your YouTube history and scroll, and Pocketwatch reads it as you go. Takeout is only
+  for older history.
+- **Completed is one timeline**: what you finished here, plus your YouTube watch history (synced, or from
+  Takeout) and this browser. Chips switch between Everything, Finished in library and Watch history. YouTube Music
   plays are never imported, and music.youtube.com tabs are not gathered.
 - **Automatic archiving**: queued videos untouched for 180 days and in-progress ones untouched for 365 days
   move to Archive (both in Settings → Archiving). A "fading to archive in N days" hint shows two weeks

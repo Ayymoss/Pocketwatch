@@ -8,7 +8,7 @@
   const VIEWS = {
     continue: { status: 'in_progress', feature: 'view_continue', empty: 'Nothing in progress. Videos you start show up here.' },
     queued: { status: 'queued', feature: 'view_library', empty: 'Your library is empty. Use the + on any YouTube thumbnail, or Gather tabs.' },
-    completed: { status: 'completed', feature: 'view_completed', empty: 'Everything you finish shows up here, newest first. Import your Google Takeout watch history (Settings → Data) to add what you watched before, on any device.' },
+    completed: { status: 'completed', feature: 'view_completed', empty: 'Everything you finish shows up here, newest first. What you watch on other devices arrives from your YouTube history automatically; a Google Takeout import (Settings → Data) adds older history.' },
     archived: { status: 'archived', feature: 'view_archive', empty: () => {
       const s = state.settings, q = s.archiveQueuedDays, p = s.archiveInProgressDays;
       const rule = q || p ? `Videos you haven't touched move here automatically (${[q ? `queued after ${q} days` : '', p ? `in progress after ${p} days` : ''].filter(Boolean).join(', ')}; Settings → Archiving).` : 'Automatic archiving is off (Settings → Archiving).';
@@ -399,8 +399,39 @@
         el('a', { href: `https://www.youtube.com/results?search_query=${q}`, target: '_blank', rel: 'noreferrer', text: 'Search YouTube' }), ' · ',
         el('a', { href: `https://filmot.com/video/${r.id}`, target: '_blank', rel: 'noreferrer', text: 'Filmot' })));
     }
+    if (r.remote && r.remote.pct != null) row('Other devices', `${r.remote.pct}% watched per YouTube` + (r.remote.day ? `, ${format.dateShort(r.remote.day)}` : '') + (r.remote.source === 'thumbnail' ? ' (progress bar)' : ''));
     row('Video ID', r.id);
     return el('div', { class: 'details' }, dl);
+  }
+
+  // ---------- YouTube history sync notices (bg/ytsync.js) ----------
+  async function loadSync() { state.sync = await send({ type: 'ytSyncStatus' }).catch(() => null); }
+  function syncBanner() {
+    const st = state.sync;
+    if (!st || !st.enabled) return null;
+    const box = (cls, text, ...buttons) => el('div', { class: 'sync-note ' + cls }, el('span', { text }), ...buttons);
+    const btn = (text, fn) => el('button', { class: 'btn small', text, onclick: fn });
+    const res = st.result || {};
+    const out = [];
+    const recent = Date.now() - (res.at || 0) < 3 * 86400000;
+    if (res.state === 'other_account') {
+      out.push(box('warn', 'A different YouTube account is signed in than the one Pocketwatch syncs history from.',
+        btn('Sync this account instead', async () => { await send({ type: 'ytSync', adoptAccount: true }); await loadSync(); await load(); render(); })));
+    } else if (res.state === 'signed_out' && recent) out.push(box('warn', 'Couldn\'t sync from YouTube history: this Firefox isn\'t signed in to YouTube.'));
+    else if (res.state === 'consent' && recent) out.push(box('warn', 'Couldn\'t sync from YouTube history: YouTube is asking about cookies. Open YouTube once and answer its prompt.'));
+    else if (res.state === 'parse_failed' && recent) out.push(box('warn', 'Couldn\'t read your YouTube history page (YouTube may have changed it). Progress bars on thumbnails still sync.'));
+    if (st.changes && Date.now() - (st.changesAt || 0) < 3 * 86400000) {
+      feature('youtube_sync', 'exposed');
+      out.push(box('', `From your YouTube history: ${st.changes} video${st.changes > 1 ? 's' : ''} updated from another device.`,
+        btn('Undo', async () => { feature('youtube_sync_undo', 'used'); await send({ type: 'ytSyncUndo' }); await loadSync(); await load(); render(); }),
+        btn('OK', async () => { await send({ type: 'ytSyncDismiss' }); await loadSync(); render(); })));
+    }
+    if (st.gapSince) {
+      out.push(box('', `You watched more elsewhere than one page of YouTube history shows. Open your YouTube history and scroll back to ${format.dateShort(st.gapSince)}; Pocketwatch reads it as you scroll.`,
+        btn('Open YouTube history', () => browser.tabs.create({ url: 'https://www.youtube.com/feed/history' }))));
+    }
+    if (!out.length) return null;
+    return out.length === 1 ? out[0] : el('div', {}, ...out);
   }
 
   function render() {
@@ -423,6 +454,7 @@
     main.className = state.layout === 'grid' && !isSidebar ? 'grid' : '';
     const list = filtered();
     main.textContent = '';
+    const sb = syncBanner(); if (sb) main.append(sb);
     if (state.view === 'completed') { main.append(historyBar()); feature('completed_history', 'exposed'); }
     if (!list.length) {
       const e = VIEWS[state.view].empty;
@@ -659,6 +691,7 @@
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.settings) state.settings = WL.settings.withDefaults(changes.settings.newValue);
+    if (changes.ytSync && !isPage()) loadSync().then(() => { if (VIEWS[state.view]) render(); });
     if (Object.keys(changes).some((k) => k.startsWith('v:')) && !isPage()) {
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(async () => { await load(); render(); }, 300);
@@ -675,7 +708,9 @@
   } else if (VIEWS[hash] || ['settings', 'insights', 'usage'].includes(hash)) state.view = hash;
   else if (!state.records.some((r) => r.status === 'in_progress')) state.view = 'queued';
   if (state.view === 'completed') await loadHistory();
+  await loadSync();
   render();
+  send({ type: 'ytSync', trigger: 'ui' }).catch(() => {}); // results arrive through storage.onChanged
   if (!state.historyEvents) setTimeout(() => loadHistory().then(renderCounts), 500); // so the Completed count includes history
   if (focus) { const n = main.querySelector(`.item[data-id="${CSS.escape(focus)}"]`); if (n) n.scrollIntoView({ block: 'center' }); }
   feature('quiet_stats', 'exposed');

@@ -5,7 +5,8 @@ No build step, no minified or bundled code: the submitted files are the source. 
 Data: everything is stored locally (storage.local and IndexedDB). browsingActivity is declared because, for videos the user saves, the add-on sends:
 - the video ID to returnyoutubedislikeapi.com (like/dislike counts; switchable in Settings → Integrations, permission-checked before each call),
 - a 4-character SHA-256 hash prefix of the video ID to sponsor.ajay.app (SponsorBlock segments, DeArrow titles; switchable),
-- the video URL to youtube.com (watch page / oEmbed) for title, length, chapters and availability.
+- the video URL to youtube.com (watch page / oEmbed) for title, length, chapters and availability,
+- a GET of https://www.youtube.com/feed/history (the user's own watch history, with their YouTube cookies) at startup, every 30 minutes and when the library opens, so videos watched on other devices update locally (bg/ytsync.js, lib/ytsync.js; switchable in Settings → Integrations). Nothing read there is sent anywhere.
 There is no analytics or telemetry endpoint. The "behaviour log" is local only and is exported only by the user.
 
 How to test

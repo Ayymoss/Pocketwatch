@@ -16,6 +16,7 @@
     export_done: { group: 'library', v: 1 },
     import_done: { group: 'library', v: 1 },
     takeout_import: { group: 'library', v: 1 },
+    youtube_sync: { group: 'library', v: 1 },
     backup_created: { group: 'library', v: 1 },
     backup_restored: { group: 'library', v: 1 },
     video_opened: { group: 'library', v: 1 },
@@ -69,7 +70,7 @@
     extensions_detected: { group: 'telemetry', v: 1 },
   };
 
-  const SURFACES = ['home', 'search', 'watch', 'watch_sidebar', 'channel', 'playlist', 'subscriptions', 'shorts',
+  const SURFACES = ['home', 'search', 'watch', 'watch_sidebar', 'channel', 'playlist', 'subscriptions', 'history', 'shorts',
     'end_screen', 'extension_popup', 'extension_sidebar', 'library_page', 'other_site', 'other', 'background'];
 
   function info(type) { return TYPES[type] || null; }

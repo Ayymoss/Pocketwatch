@@ -116,3 +116,8 @@ body.sidebar [data-view="insights"], body.sidebar [data-view="usage"] { display:
 .add-rest { margin: 4px 0 8px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 6px; }
 .add-rest-row { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; }
 .add-rest-row > span { display: grid; }
+
+/* YouTube history sync notices */
+.sync-note { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 12px; margin: 0 0 10px; border: 1px solid var(--line); border-left: 3px solid var(--bar); border-radius: 6px; background: var(--panel); font-size: 13px; grid-column: 1 / -1; }
+.sync-note span { flex: 1 1 300px; }
+.sync-note.warn { color: inherit; border-left-color: var(--danger); }
