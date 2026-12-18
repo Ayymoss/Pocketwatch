@@ -3,4 +3,4 @@ Sync with other devices.
 - Progress only ever moves forward, and an Undo or "Not watched" sticks
 - What you watched elsewhere also appears in Completed → Watch history
 - Can be turned off in Settings → Integrations
-- Opening a video from the sidebar or popup while on YouTube's home page now plays it in that tab
+- Opening a video from the sidebar or popup plays it in the current tab when that tab is YouTube's home page or a video you've completed; otherwise it opens in another tab
