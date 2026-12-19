@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pocketwatch",
-  "version": "2026.12.19.8",
+  "version": "2026.12.19.9",
   "description": "Turn your pile of open YouTube tabs into a Watch Library. Pick something by the time you have, resume where you left off, and keep series in order.",
   "browser_specific_settings": {
     "gecko": {
