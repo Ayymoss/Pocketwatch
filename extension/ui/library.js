@@ -197,6 +197,43 @@
   function rebuildHistory() {
     if (!state.historyEvents) return;
     state.historyRows = WL.history.aggregate(state.historyEvents, { excludeIds: new Set(state.records.map((r) => r.id)) });
+    for (const r of state.historyRows) if (!r.title) applyLookedUp(r);
+  }
+
+  // Titles for history rows that were logged without one (older builds missed it), looked up on display.
+  const looked = new Map();   // id -> { title, channel, gone } once looked up
+  const lookQueue = new Set();
+  let lookTimer = null;
+  function applyLookedUp(r) {
+    const t = looked.get(r.id);
+    if (!t) return false;
+    if (t.title) r.title = t.title;
+    if (t.channel && !r.channel) r.channel = t.channel;
+    return true;
+  }
+  function queueTitle(id) {
+    if (looked.has(id)) return;
+    lookQueue.add(id);
+    if (!lookTimer) lookTimer = setTimeout(lookUpTitles, 200);
+  }
+  async function lookUpTitles() {
+    lookTimer = null;
+    const ids = [...lookQueue].slice(0, 20);
+    ids.forEach((id) => lookQueue.delete(id));
+    let res = [];
+    try { res = await send({ type: 'peekTitles', ids }); } catch (e) { res = []; }
+    for (const x of res || []) {
+      if (!x || (!x.title && !x.gone)) continue; // network error: try again next render
+      looked.set(x.id, { title: x.title, channel: x.channel || null, gone: !!x.gone });
+      for (const r of state.historyRows) if (r.id === x.id) applyLookedUp(r);
+      for (const node of document.querySelectorAll(`.item.hist[data-id="${x.id}"]`)) {
+        const t = node.querySelector('.t');
+        if (t) t.textContent = x.title || 'Deleted or private video';
+        const meta = node.querySelector('.meta');
+        if (meta && x.channel && !meta.dataset.channel) { meta.textContent = x.channel + ' · ' + meta.textContent; meta.dataset.channel = '1'; }
+      }
+    }
+    if (lookQueue.size) lookTimer = setTimeout(lookUpTitles, 200);
   }
   const isHist = (r) => r.kind === 'history';
   const doneTs = (r) => (isHist(r) ? r.lastTs : r.completedAt || r.lastWatchedAt || r.addedAt);
@@ -318,6 +355,14 @@
     return node;
   }
 
+  function titleFor(h) {
+    if (h.title) return h.title;
+    const t = looked.get(h.id);
+    if (t) return t.title || 'Deleted or private video';
+    queueTitle(h.id);
+    return 'Loading title…';
+  }
+
   /** A watch-history row in Completed (not a library record). */
   function historyNode(h, i) {
     const img = el('img', { alt: '', loading: 'lazy' });
@@ -334,8 +379,8 @@
       el('button', { class: 'icon-btn', title: 'Play', 'aria-label': 'Play', text: '▶', onclick: () => play(h) }), addBtn);
     return el('div', { class: 'item hist' + (i === state.sel ? ' sel' : ''), 'data-id': h.id }, thumb,
       el('div', {},
-        el('div', { class: 't', text: h.title || 'Untitled (deleted or private video)' }),
-        el('div', { class: 'meta', text: bits.filter(Boolean).join(' · ') })),
+        el('div', { class: 't', text: titleFor(h) }),
+        el('div', { class: 'meta', text: bits.filter(Boolean).join(' · '), 'data-channel': h.channel ? '1' : '' })),
       acts);
   }
 

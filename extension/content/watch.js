@@ -148,6 +148,8 @@
     }
     if (!sameVideo(s)) return;
     if (!ad && isFinite(video.duration) && video.duration > 0) s.dur = video.duration;
+    // keep the title while the page still has it: by endSession YouTube has often moved on to the next video
+    if (!s.pageMeta || !s.pageMeta.originalTitle) { const m = playerResponse(s.id); if (m && m.originalTitle) s.pageMeta = m; }
     s.tracker.sample(Date.now(), video.currentTime, sampleState());
     if (!ad && !video.seeking) s.lastPos = video.currentTime;
     if (!s.authoritative && s.record && !ad && !video.seeking && isPlaying() && Math.abs(video.currentTime - (s.record.positionSec || 0)) < 30) s.authoritative = true;

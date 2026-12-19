@@ -6,3 +6,4 @@ Sync with other devices.
 - Opening a video from the sidebar or popup plays it in the current tab when that tab is YouTube's home page or a video you've completed; otherwise it opens in another tab
 - Fixed: the add-to-library button on thumbnails could stop appearing on hover until the page was reloaded
 - Videos you've watched before get a green tick on their thumbnails even if you never saved them (watched here, on another device, or in a Google Takeout import)
+- Fixed: videos you watched without saving could show up in Completed → Watch history as "Untitled"; their titles are now kept, and ones already missing are looked up
