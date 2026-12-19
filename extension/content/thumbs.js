@@ -92,6 +92,13 @@
 
   function swallow(ev) { ev.stopPropagation(); ev.stopImmediatePropagation(); if (ev.type !== 'pointerdown') ev.preventDefault(); }
 
+  // YouTube sometimes rewrites a card's class attribute, dropping these; scan() puts them back
+  function markHost(host) {
+    if (host.classList.contains('wl-host')) return;
+    if (getComputedStyle(host).position === 'static') host.classList.add('wl-host-rel');
+    host.classList.add('wl-host');
+  }
+
   function makeButton(host, anchor, id) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -118,8 +125,7 @@
     }), true);
     host.addEventListener('mouseenter', () => C.feature('thumb_add_button', 'exposed'), { passive: true });
     btn._anchor = anchor;
-    if (getComputedStyle(host).position === 'static') host.classList.add('wl-host-rel');
-    host.classList.add('wl-host');
+    markHost(host);
     host.appendChild(btn);
     buttons.add(btn);
     render(btn);
@@ -199,9 +205,11 @@
       // one icon per card: a second link in the same card (e.g. the title) doesn't get its own
       if (!btn) { const card = closest(a, 'card'); if (card && card !== host && card.querySelector('.wl-tb')) continue; }
       if (!id) { if (btn) btn.hidden = true; continue; }
+      if (btn && btn.hidden) btn.hidden = false;
       harvest(a, host, id);
       if (!btn) { btn = makeButton(host, a, id); processed.set(host, btn); }
-      else if (btn.dataset.vid !== id && (btn._anchor === a || !btn._anchor.isConnected || U.videoIdFrom(btn._anchor.getAttribute('href'), location.origin) !== btn.dataset.vid)) {
+      else markHost(host);
+      if (btn.dataset.vid !== id && (btn._anchor === a || !btn._anchor.isConnected || U.videoIdFrom(btn._anchor.getAttribute('href'), location.origin) !== btn.dataset.vid)) {
         // YouTube recycles cards: follow the new video
         btn.dataset.vid = id; btn._anchor = a; btn.hidden = false; render(btn);
       }

@@ -15,7 +15,8 @@
 .wl-tb svg { width: 16px; height: 16px; display: block; }
 .wl-tb[data-corner="top-right"] { left: auto; right: 6px; }
 .wl-tb[data-corner="bottom-left"] { top: auto; bottom: 10px; }
-.wl-host:hover > .wl-tb, .wl-tb:focus-visible { opacity: 1; }
+/* :hover on the parent, not .wl-host: the icon still shows if YouTube strips our class */
+:hover > button.wl-tb, button.wl-tb:focus-visible { opacity: 1; }
 /* saved states stay faintly visible so the library shows at a glance */
 .wl-tb:not([data-state="none"]) { opacity: .85; }
 .wl-tb[data-state="queued"], .wl-tb[data-state="in_progress"] { background: rgba(32, 92, 220, .9); }
