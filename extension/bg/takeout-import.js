@@ -84,14 +84,14 @@
     if (!chunk.length || !logging) return { written: 0, logging };
     const have = new Set(await db.historicalKeys());
     // a watch YouTube history sync already logged (same video, same day) isn't logged twice
-    const synced = new Set((await db.eventsByType('historical_watch')).filter((e) => e.data && e.data.source === 'youtube_history')
+    const synced = new Set((await db.eventsByType('historical_watch')).filter((e) => e.data && e.data.source === root.WL.sources.HISTORY.YOUTUBE_HISTORY)
       .map((e) => e.videoId + '@' + root.WL.ytsync.midnight(e.ts)));
     const toWrite = chunk.filter((w) => !have.has(root.WL.takeout.watchKey(w)) && !synced.has(w.id + '@' + root.WL.ytsync.midnight(w.ts)));
     if (toWrite.length) {
       await db.addEvents(toWrite.map((w) => ({
         ts: w.ts, type: 'historical_watch', schemaVersion: info.v, group: info.group,
         sessionId: null, tabId: null, surface: 'takeout', videoId: w.id,
-        data: { imported: true, source: m.source || 'takeout', product: w.product, title: w.title || null, channel: w.channel || null, channelId: w.channelId || null },
+        data: { imported: true, source: m.source || root.WL.sources.HISTORY.TAKEOUT, product: w.product, title: w.title || null, channel: w.channel || null, channelId: w.channelId || null },
       })));
     }
     return { written: toWrite.length, skipped: chunk.length - toWrite.length, logging };

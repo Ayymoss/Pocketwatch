@@ -10,8 +10,8 @@ items listed under "Not built" below.
 **Saving and watching**
 - the add-to-library icon on every thumbnail, a watch-page button (**Add**, **Add & close tab**, Alt+Shift+W),
   right-click **Add to Watch Library** from any site, and **Gather YouTube tabs** (asks before closing anything)
-- a green tick on thumbnails of videos you've watched before but never saved (finished here, 90%+ on another
-  device, or in a Google Takeout import); hover for when, click to add
+- a green tick on thumbnails of videos you've watched before but never saved (anything listed in Completed →
+  Watch history: watched here, in your YouTube history, or a Google Takeout import); hover for when, click to add
 - progress tracking and resume, the "Resume from…?" prompt and automatic completion (with Undo).
   SponsorBlock's automatic skips are not counted as your seeks.
 - **chapters**: per-chapter progress, a clickable chapter strip in details, and "chapters ■■□□" in thumbnail

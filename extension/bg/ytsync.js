@@ -6,6 +6,7 @@
  * State in storage.local 'ytSync'. Never throws to callers. */
 (function (root) {
   const { store, log, library, db, ytsync: Y, parse, settings: S, events: EV } = root.WL;
+  const SRC = root.WL.sources.HISTORY;
   const HISTORY_URL = 'https://www.youtube.com/feed/history?hl=en';
   const MIN_GAP_MS = { alarm: 25 * 60000, startup: 0, ui: 10 * 60000, youtube: 10 * 60000, manual: 0 };
   let running = null;
@@ -53,7 +54,7 @@
     const { items, hasMore } = Y.parseHistory(data, now);
     if (!items.length) return finish(trigger, { state: 'empty', ms: Date.now() - t0, signedIn: signed });
     const gap = Y.hasGap(items, hasMore, st.lastOkAt);
-    const r = await ingest(items, { source: 'youtube_history', surface: 'background' });
+    const r = await ingest(items, { source: SRC.YOUTUBE_HISTORY, surface: 'background' });
     const patch = { lastOkAt: now };
     if (account) patch.account = account;
     if (gap) patch.gapSince = Y.midnight(st.lastOkAt);
@@ -85,7 +86,7 @@
     if (!cfg.ytHistorySync) return { updated: 0 };
     const st = await getState();
     const now = Date.now();
-    const source = ctx.source || 'youtube_history';
+    const source = ctx.source || SRC.YOUTUBE_HISTORY;
     const changes = [];
     let completed = 0, progressed = 0, history = 0;
     for (const it of items) {
@@ -138,7 +139,7 @@
     await db.addEvents([{
       ts: Y.watchTs(day, now), type: 'historical_watch', schemaVersion: info.v, group: info.group,
       sessionId: null, tabId: null, surface: 'youtube_history', videoId: it.id,
-      data: { imported: false, source: 'youtube_history', product: 'youtube', title: it.title || null, channel: it.channel || null, channelId: null, pct: it.pct == null ? null : it.pct },
+      data: { imported: false, source: SRC.YOUTUBE_HISTORY, product: 'youtube', title: it.title || null, channel: it.channel || null, channelId: null, pct: it.pct == null ? null : it.pct },
     }]);
     return true;
   }
@@ -151,7 +152,7 @@
       const rec = await store.update(c.id, (cur) => { if (!cur) return null; from = cur.status; return Object.assign({}, cur, c.before, { touchedAt: Date.now(), updatedAt: Date.now() }); });
       if (rec && from) {
         n++;
-        if (from !== rec.status) await log.record({ type: 'status_changed', videoId: c.id, surface: 'library_page', data: { from, to: rec.status, reason: 'youtube_sync_undo', source: 'youtube_history' } });
+        if (from !== rec.status) await log.record({ type: 'status_changed', videoId: c.id, surface: 'library_page', data: { from, to: rec.status, reason: 'youtube_sync_undo', source: SRC.YOUTUBE_HISTORY } });
       }
     }
     // the remote memo stays on each record, so the same readings don't apply again

@@ -87,7 +87,7 @@
       btn.dataset.state = 'watched';
       child = icon('done');
       const when = new Date(h.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-      const how = h.source === 'other_device' ? ' on another device' : h.source === 'takeout' ? ' (Google Takeout)' : '';
+      const how = root.WL.sources.WATCHED_LABEL[h.source] || '';
       btn.title = `Watched${how} · ${when}${h.pct != null && h.pct < 100 ? ` · ${h.pct}%` : ''} · not in library · click to add`;
     } else if (!st) { child = icon('add'); btn.title = 'Add to Watch Library'; }
     else if (st.status === 'completed') { child = icon('done'); btn.title = 'Watched · click for options'; }

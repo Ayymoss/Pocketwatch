@@ -14,7 +14,7 @@
   "background": {
     "scripts": [
       "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/model.js", "lib/session.js", "lib/parse.js",
-      "lib/events.js", "lib/features.js", "lib/settings.js", "lib/db.js", "lib/takeout.js", "lib/ytsync.js", "lib/watched.js",
+      "lib/events.js", "lib/features.js", "lib/settings.js", "lib/db.js", "lib/takeout.js", "lib/sources.js", "lib/ytsync.js", "lib/history.js", "lib/watched.js",
       "bg/store.js", "bg/log.js", "bg/meta.js", "bg/library.js", "bg/gather.js", "bg/takeout-import.js", "bg/tabs.js", "bg/evening.js", "bg/ytsync.js", "bg/main.js"
     ]
   },
@@ -30,7 +30,7 @@
     {
       "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
       "js": [
-        "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/session.js", "lib/parse.js", "lib/settings.js",
+        "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/session.js", "lib/parse.js", "lib/settings.js", "lib/sources.js",
         "content/selectors.js", "content/core.js", "content/thumbs.js", "content/watch.js", "content/observe.js", "content/shelf.js"
       ],
       "css": ["content/content.css"],

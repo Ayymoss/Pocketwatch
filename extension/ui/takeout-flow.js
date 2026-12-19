@@ -15,8 +15,8 @@
       counts[kind] = (counts[kind] || 0) + 1;
       try {
         let r = null;
-        if (kind === 'watch_html') { r = T.parseWatchHistoryHtml(f.text); source = source || 'takeout_html'; }
-        else if (kind === 'watch_json') { r = T.parseWatchHistoryJson(JSON.parse(f.text)); source = source || 'takeout_json'; }
+        if (kind === 'watch_html') { r = T.parseWatchHistoryHtml(f.text); source = source || root.WL.sources.HISTORY.TAKEOUT_HTML; }
+        else if (kind === 'watch_json') { r = T.parseWatchHistoryJson(JSON.parse(f.text)); source = source || root.WL.sources.HISTORY.TAKEOUT_JSON; }
         else if (kind === 'playlist') { const p = T.parsePlaylistCsv(f.text, f.name); if (p && p.items.length) playlists.push(p); }
         if (r) {
           watches = watches.concat(r.watches); zoneUnknown += r.zoneUnknown;

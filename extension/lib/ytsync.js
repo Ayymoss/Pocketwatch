@@ -11,10 +11,11 @@
  */
 (function (root, factory) {
   const model = (typeof require === 'function') ? require('./model.js') : root.WL.model;
-  const api = factory(model);
+  const sources = (typeof require === 'function') ? require('./sources.js') : root.WL.sources;
+  const api = factory(model, sources);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else { root.WL = root.WL || {}; root.WL.ytsync = api; }
-})(globalThis, function (model) {
+})(globalThis, function (model, sources) {
   const ID_RE = /^[A-Za-z0-9_-]{11}$/;
   const DAY = 86400000;
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -205,7 +206,7 @@
     // act only on something new: a later day, or further than the last reading. A dateless reading is
     // never "newer", so a bar YouTube keeps showing can't undo an Undo or a "Not watched" day after day.
     if (memo && !((day != null && day > (memo.day || 0)) || item.pct > (memo.pct || 0))) return null;
-    const r = Object.assign({}, rec, { remote: { pct: item.pct, day: day != null ? day : (memo && memo.day) || null, source: source || 'youtube_history', at: now } });
+    const r = Object.assign({}, rec, { remote: { pct: item.pct, day: day != null ? day : (memo && memo.day) || null, source: source || sources.HISTORY.YOUTUBE_HISTORY, at: now } });
     if (!r.durationSec && item.durationSec) r.durationSec = item.durationSec;
     if (rec.status === 'completed') return { record: r, kind: 'seen' };
     const dur = r.durationSec || 0;
