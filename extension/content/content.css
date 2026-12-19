@@ -20,7 +20,7 @@
 /* saved states stay faintly visible so the library shows at a glance */
 .wl-tb:not([data-state="none"]) { opacity: .85; }
 .wl-tb[data-state="queued"], .wl-tb[data-state="in_progress"] { background: rgba(32, 92, 220, .9); }
-.wl-tb[data-state="completed"] { background: rgba(40, 140, 80, .9); }
+.wl-tb[data-state="completed"], .wl-tb[data-state="watched"] { background: rgba(40, 140, 80, .9); }
 .wl-tb[data-state="archived"] { background: rgba(110, 110, 110, .9); }
 .wl-tb:hover { transform: scale(1.1); background: #000; }
 .wl-tb[hidden] { display: none; }

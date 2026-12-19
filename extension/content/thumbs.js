@@ -8,6 +8,10 @@
   let scanQueued = false;
   let scanMs = 0, scans = 0, genericMatches = 0;
   let pageViewStart = Date.now();
+  // videos not in the library that the activity log says I've watched: id -> { ts, source, pct } or null
+  const hist = new Map();
+  const histPending = new Set();
+  let histTimer = null;
   let healthTimer = null;
 
   // icon path data (stroke width, d); built with DOM APIs, no innerHTML
@@ -78,7 +82,14 @@
     btn.dataset.state = st ? st.status : 'none';
     btn.style.removeProperty('--wl-pct');
     let child;
-    if (!st) { child = icon('add'); btn.title = 'Add to Watch Library'; }
+    const h = !st && hist.get(id);
+    if (h) {
+      btn.dataset.state = 'watched';
+      child = icon('done');
+      const when = new Date(h.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      const how = h.source === 'other_device' ? ' on another device' : h.source === 'takeout' ? ' (Google Takeout)' : '';
+      btn.title = `Watched${how} · ${when}${h.pct != null && h.pct < 100 ? ` · ${h.pct}%` : ''} · not in library · click to add`;
+    } else if (!st) { child = icon('add'); btn.title = 'Add to Watch Library'; }
     else if (st.status === 'completed') { child = icon('done'); btn.title = 'Watched · click for options'; }
     else if (st.status === 'archived') { child = icon('archived'); btn.title = 'Archived · click for options'; }
     else if (st.status === 'in_progress') {
@@ -207,6 +218,7 @@
       if (!id) { if (btn) btn.hidden = true; continue; }
       if (btn && btn.hidden) btn.hidden = false;
       harvest(a, host, id);
+      if (!hist.has(id) && !C.stateOf(id)) queueHistory(id);
       if (!btn) { btn = makeButton(host, a, id); processed.set(host, btn); }
       else markHost(host);
       if (btn.dataset.vid !== id && (btn._anchor === a || !btn._anchor.isConnected || U.videoIdFrom(btn._anchor.getAttribute('href'), location.origin) !== btn.dataset.vid)) {
@@ -216,6 +228,24 @@
     }
     for (const b of buttons) if (!b.isConnected) buttons.delete(b);
     scanMs += performance.now() - t0; scans++;
+  }
+
+  // ---------- watched before (not in the library): ask the background about new ids in batches ----------
+  function queueHistory(id) {
+    if (histPending.has(id)) return;
+    histPending.add(id);
+    if (!histTimer) histTimer = setTimeout(C.guard('watched_lookup', lookupHistory), 250);
+  }
+  async function lookupHistory() {
+    histTimer = null;
+    const ids = [...histPending].slice(0, 200);
+    for (const id of ids) histPending.delete(id);
+    if (histPending.size) histTimer = setTimeout(C.guard('watched_lookup', lookupHistory), 250);
+    const res = await C.send({ type: 'watchedIn', ids }).catch(() => null);
+    if (!res) { for (const id of ids) hist.set(id, null); return; }
+    if (hist.size > 5000) hist.clear();
+    for (const id of ids) hist.set(id, res[id] || null);
+    for (const b of buttons) if (res[b.dataset.vid]) render(b);
   }
 
   // ---------- YouTube's own progress (any device) for sync: see bg/ytsync.js ----------
@@ -325,6 +355,7 @@
     C.newPageView();
     pageViewStart = Date.now();
     closeMenu();
+    for (const [k, v] of hist) if (!v) hist.delete(k); // a video finished since then is now watched
     queueScan();
     const s = C.surface();
     if (s === 'search') {

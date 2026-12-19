@@ -127,6 +127,19 @@
       });
     },
     /** Timestamps of one video's events of a type (videoId index). */
+    /** Events of the given types for each video id, in one transaction: { id: [event, …] }. */
+    eventsForVideos(ids, types) {
+      return tx('events', 'readonly', (s, set) => {
+        const out = {}; let left = ids.length;
+        if (!left) { set(out); return; }
+        const idx = s.index('videoId');
+        for (const id of ids) {
+          const list = out[id] = [];
+          const cur = idx.openCursor(IDBKeyRange.only(id));
+          cur.onsuccess = () => { const c = cur.result; if (c) { if (types.includes(c.value.type)) list.push(c.value); c.continue(); } else if (--left === 0) set(out); };
+        }
+      });
+    },
     videoEventTimes(videoId, type) {
       return tx('events', 'readonly', (s, set) => {
         const out = [];

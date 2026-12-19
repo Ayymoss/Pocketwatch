@@ -4,6 +4,7 @@ It only adds to YouTube. Middle-click still opens a tab, left-click still plays,
 
 Save videos your way
 • An add button on every YouTube thumbnail, and Add / Add & close tab on the watch page (Alt+Shift+W)
+• A green tick on thumbnails of videos you've watched before, even ones you never saved: from watches here, on other devices, or a Google Takeout import
 • Right-click any YouTube link on any site → Add to Watch Library
 • Gather YouTube tabs: saves every open video tab, keeping the exact position of each (including hand-made &t= timestamps), then asks before closing anything
 • Watched something on your phone or TV? Pocketwatch reads your own YouTube watch history and moves those videos forward (or marks them watched, with Undo)

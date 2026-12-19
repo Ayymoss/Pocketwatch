@@ -314,6 +314,17 @@
     takeoutApply(m) { return root.WL.takeoutImport.apply(m); },
     takeoutBackfill(m) { return root.WL.takeoutImport.backfill(m); },
     takeoutFinish(m) { return root.WL.takeoutImport.finish(m); },
+    /** Thumbnails: which of these (non-library) videos the log says I've watched (lib/watched.js). */
+    async watchedIn(m) {
+      const ids = (Array.isArray(m.ids) ? m.ids : []).filter((x) => U.isValidId(x)).slice(0, 200);
+      if (!ids.length) return {};
+      const settings = await store.getSettings();
+      await log.flush();
+      const byId = await db.eventsForVideos(ids, root.WL.watched.TYPES);
+      const out = {};
+      for (const id of ids) out[id] = root.WL.watched.fromEvents(byId[id], settings);
+      return out;
+    },
     // YouTube history sync (bg/ytsync.js)
     ytSync(m) { return root.WL.ytsyncBg.sync(m.trigger === 'ui' || m.trigger === 'youtube' ? m.trigger : 'manual', { adoptAccount: !!m.adoptAccount }); },
     ytSyncStatus() { return root.WL.ytsyncBg.status(); },
