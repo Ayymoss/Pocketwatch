@@ -7,3 +7,4 @@ Sync with other devices.
 - Fixed: the add-to-library button on thumbnails could stop appearing on hover until the page was reloaded
 - Videos you've watched before get a green tick on their thumbnails even if you never saved them (watched here, on another device, or in a Google Takeout import)
 - Fixed: videos you watched without saving could show up in Completed → Watch history as "Untitled"; their titles are now kept, and ones already missing are looked up
+- Fixed: videos recommended on YouTube's home page could be recorded as watched when moving to or from the watch history page; those false entries are removed automatically

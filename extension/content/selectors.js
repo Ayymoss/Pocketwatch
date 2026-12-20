@@ -46,8 +46,9 @@
       '[class*="WatchedProgressBarSegment"]', '[class*="watched-progress-bar-segment"]',
     ],
     // youtube.com/feed/history: one section per day, titled "Today", "Yesterday", "Monday", "Dec 3"…
+    historyPage: ['ytd-browse[page-subtype="history"]'],
     historySection: ['ytd-item-section-renderer'],
-    historySectionTitle: ['ytd-item-section-header-renderer #title', '#header #title', '#title'],
+    historySectionTitle: ['ytd-item-section-header-renderer #title'],
     cardTitle: [
       '#video-title', '.ytLockupMetadataViewModelTitle', '.yt-lockup-metadata-view-model__title', '.yt-lockup-metadata-view-model-wiz__title',
       '.ytp-videowall-still-info-title', 'h3 a', 'h3',

@@ -262,9 +262,14 @@
     const pct = w && /%$/.test(w) ? Math.round(parseFloat(w)) : null;
     let key, item;
     if (onHistory) {
+      // only entries of the history list itself, under a day heading. Anything else on the page (the home
+      // feed or a watch page still on screen during navigation, a hidden page YouTube keeps) is not history.
+      const page = closest(a, 'historyPage');
+      if (!page || page.hidden) return;
       const sec = closest(a, 'historySection');
-      const t = sec && first(sec, 'historySectionTitle');
+      const t = sec && page.contains(sec) && first(sec, 'historySectionTitle');
       const dayLabel = t ? (t.textContent || '').trim().slice(0, 40) : null;
+      if (!dayLabel) return;
       key = id + '@' + dayLabel;
       if (sentReading.has(key) && sentReading.get(key) === pct) return;
       const info = cardInfo(a, host);
@@ -298,7 +303,44 @@
     else setTimeout(C.guard('scan', scan), 50);
   }
 
-  const mo = new MutationObserver(queueScan);
+  // ---------- history page: the list as shown, so false entries logged earlier can be dropped ----------
+  let sectionsTimer = null, sectionsSent = '';
+  function queueSections() {
+    if (sectionsTimer || C.surface() !== 'history') return;
+    sectionsTimer = setTimeout(C.guard('history_sections', sendSections), 3000);
+  }
+  /** The unfiltered list only: no search, and the first chip ("All") selected. null if unsure. */
+  function unfilteredHistory(page) {
+    const q = new URLSearchParams(location.search);
+    for (const k of q.keys()) if (k !== 'hl') return false;
+    const chips = page.querySelectorAll('yt-chip-cloud-chip-renderer, chip-view-model, yt-chip-cloud-chip-view-model');
+    if (!chips.length) return false;
+    const sel = (c) => c.hasAttribute('selected') || c.matches('[aria-selected="true"]') || !!c.querySelector('[aria-selected="true"], [aria-pressed="true"], .ytChipShapeActive, .selected');
+    return sel(chips[0]) && ![...chips].slice(1).some(sel);
+  }
+  function sendSections() {
+    sectionsTimer = null;
+    if (C.surface() !== 'history' || C.getSettings().ytHistorySync === false) return;
+    const page = first(document, 'historyPage');
+    if (!page || page.hidden || !unfilteredHistory(page)) return;
+    const sections = [];
+    for (const sec of page.querySelectorAll('ytd-item-section-renderer')) {
+      const t = first(sec, 'historySectionTitle');
+      const label = t ? (t.textContent || '').trim().slice(0, 40) : '';
+      if (!label) return; // a list we can't read: don't judge it
+      const ids = new Set();
+      for (const a of sec.querySelectorAll('a[href]')) { const id = U.videoIdFrom(a.getAttribute('href'), location.origin); if (id) ids.add(id); }
+      sections.push({ label, ids: [...ids] });
+    }
+    if (!sections.length) return;
+    const more = !!page.querySelector('ytd-continuation-item-renderer');
+    const sig = JSON.stringify([sections, more]);
+    if (sig === sectionsSent) return;
+    sectionsSent = sig;
+    C.send({ type: 'historyList', sections, more }).catch(() => {});
+  }
+
+  const mo = new MutationObserver(() => { queueScan(); queueSections(); });
   mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
   C.onIndex(() => { for (const b of buttons) { b.dataset.corner = C.getSettings().thumbCorner || 'top-left'; render(b); } queueScan(); });
 

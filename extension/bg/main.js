@@ -330,6 +330,13 @@
     ytSyncStatus() { return root.WL.ytsyncBg.status(); },
     ytSyncUndo() { return root.WL.ytsyncBg.undo(); },
     ytSyncDismiss() { return root.WL.ytsyncBg.dismiss(); },
+    historyList(m) {
+      const sections = (Array.isArray(m.sections) ? m.sections : []).slice(0, 400).map((s) => ({
+        label: typeof (s && s.label) === 'string' ? s.label.slice(0, 40) : '',
+        ids: (Array.isArray(s && s.ids) ? s.ids : []).filter((id) => U.isValidId(id)).slice(0, 2000),
+      }));
+      return root.WL.ytsyncBg.historyList(sections, !!m.more);
+    },
     ytItems(m) {
       const source = m.source === 'history_page' ? 'history_page' : 'thumbnail';
       const items = (Array.isArray(m.items) ? m.items : []).filter((x) => x && U.isValidId(x.id)).slice(0, 300)

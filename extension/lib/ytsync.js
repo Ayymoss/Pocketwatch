@@ -163,17 +163,13 @@
       seen.add(key);
       items.push(Object.assign(it, { day, dayLabel: label || null }));
     };
-    if (sections.length) {
-      for (const sec of sections) {
-        const label = sectionLabel(sec);
-        const found = [];
-        collectItems(sec.contents, found, 0);
-        for (const it of found) push(it, label);
-      }
-    } else {
+    // only items under a day heading: anything else on the page is not history
+    for (const sec of sections) {
+      const label = sectionLabel(sec);
+      if (dayFromLabel(label, now) == null) continue;
       const found = [];
-      collectItems(data, found, 0);
-      for (const it of found) push(it, null);
+      collectItems(sec.contents, found, 0);
+      for (const it of found) push(it, label);
     }
     const hasMore = findAll(data, 'continuationItemRenderer', [], 0).length > 0;
     return { items, hasMore };
@@ -242,11 +238,37 @@
     return Math.min.apply(null, days) > midnight(lastOkAt);
   }
 
+  /**
+   * Which synced history entries does YouTube's own list contradict? (They were logged from something on
+   * the page that wasn't the history list.) list = [{ day, ids }] newest first, as YouTube shows it;
+   * more = the list goes on past the last day. events = historical_watch events.
+   * An entry for day D is false when D is fully shown and the video isn't listed on D or any later day
+   * (YouTube lists a video once, under its latest watch, so an earlier real watch shows under a later day).
+   * Returns the event ids to delete, or [] when the list can't be judged.
+   */
+  function contradicted(list, more, events, now) {
+    if (!list.length || list.some((s) => s.day == null)) return [];
+    for (let i = 1; i < list.length; i++) if (!(list[i].day < list[i - 1].day)) return [];
+    const oldest = list[list.length - 1].day;
+    const from = more ? oldest + DAY : oldest; // the last day shown may continue on the next page
+    const byDay = new Map(list.map((s) => [s.day, new Set(s.ids)]));
+    const out = [];
+    for (const e of events) {
+      if (!e || e.type !== 'historical_watch' || !e.data || e.data.source !== sources.HISTORY.YOUTUBE_HISTORY || e.surface !== 'youtube_history') continue;
+      const d = midnight(e.ts);
+      if (d < from || e.ts > now) continue;
+      if (byDay.has(d) && byDay.get(d).has(e.videoId)) continue;
+      if (list.some((s) => s.day > d && byDay.get(s.day).has(e.videoId))) continue;
+      out.push(e.id);
+    }
+    return out;
+  }
+
   /** Timestamp to log a remote watch at: now for today, else midday of that day. */
   function watchTs(day, now) {
     if (day == null || day >= midnight(now)) return now;
     return day + DAY / 2;
   }
 
-  return { textOf, midnight, dayFromLabel, parseHistory, itemFrom, signedIn, accountOf, applyRemote, hasGap, watchTs, DAY };
+  return { textOf, midnight, dayFromLabel, parseHistory, contradicted, itemFrom, signedIn, accountOf, applyRemote, hasGap, watchTs, DAY };
 });

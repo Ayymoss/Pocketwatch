@@ -131,3 +131,41 @@ test('watchTs: now for today, midday otherwise', () => {
   assert.equal(Y.watchTs(day(2026, 11, 18), NOW), NOW);
   assert.equal(Y.watchTs(day(2026, 11, 14), NOW), day(2026, 11, 14) + 43200000);
 });
+
+test('contradicted: drops synced entries the history list does not show', () => {
+  const Y2 = require('../extension/lib/ytsync.js');
+  const DAY = Y2.DAY;
+  const now = new Date(2026, 11, 20, 15, 0).getTime();
+  const today = Y2.midnight(now), yest = today - DAY, d2 = today - 2 * DAY;
+  const ev = (id, videoId, ts, extra) => Object.assign({ id, type: 'historical_watch', surface: 'youtube_history', videoId, ts, data: { source: 'youtube_history' } }, extra || {});
+  const events = [
+    ev(1, 'RealToday01', today + 3600e3),
+    ev(2, 'FakeToday01', today + 7200e3),            // a recommendation, not in history
+    ev(3, 'RealYest001', yest + DAY / 2),
+    ev(4, 'MovedLater1', yest + DAY / 2),            // watched again today: listed under today only
+    ev(5, 'OldDay00001', d2 + DAY / 2),              // the last day shown may go on: not judged
+    ev(6, 'TakeoutVid1', today + 1000, { data: { source: 'takeout_html' } }),
+    ev(7, 'OtherSurf01', today + 1000, { surface: 'takeout' }),
+  ];
+  const list = [{ day: today, ids: ['RealToday01', 'MovedLater1'] }, { day: yest, ids: ['RealYest001'] }, { day: d2, ids: [] }];
+  assert.deepEqual(Y2.contradicted(list, true, events, now), [2]);
+  // whole history shown: the oldest day is judged too
+  assert.deepEqual(Y2.contradicted(list, false, events, now), [2, 5]);
+  // unreadable day or out-of-order list: judge nothing
+  assert.deepEqual(Y2.contradicted([{ day: null, ids: [] }], false, events, now), []);
+  assert.deepEqual(Y2.contradicted([{ day: yest, ids: [] }, { day: today, ids: [] }], false, events, now), []);
+  assert.deepEqual(Y2.contradicted([], false, events, now), []);
+});
+
+test('parseHistory: items outside a day section are not history', () => {
+  const Y2 = require('../extension/lib/ytsync.js');
+  const now = new Date(2026, 11, 20, 15, 0).getTime();
+  const vr = (id) => ({ videoRenderer: { videoId: id, title: { simpleText: id } } });
+  const data = { contents: [
+    { itemSectionRenderer: { header: { h: { title: { simpleText: 'Today' } } }, contents: [vr('InHistory01')] } },
+    { itemSectionRenderer: { contents: [vr('NoHeading01')] } },
+    { richGridRenderer: { contents: [vr('Recommend01')] } },
+  ] };
+  assert.deepEqual(Y2.parseHistory(data, now).items.map((i) => i.id), ['InHistory01']);
+  assert.deepEqual(Y2.parseHistory({ contents: [vr('Recommend01')] }, now).items, []);
+});

@@ -55,6 +55,7 @@
     if (!items.length) return finish(trigger, { state: 'empty', ms: Date.now() - t0, signedIn: signed });
     const gap = Y.hasGap(items, hasMore, st.lastOkAt);
     const r = await ingest(items, { source: SRC.YOUTUBE_HISTORY, surface: 'background' });
+    r.removed = await verify(listFromItems(items), hasMore, now);
     const patch = { lastOkAt: now };
     if (account) patch.account = account;
     if (gap) patch.gapSince = Y.midnight(st.lastOkAt);
@@ -93,6 +94,8 @@
       if (!it || !/^[A-Za-z0-9_-]{11}$/.test(it.id)) continue;
       const pct = it.pct == null ? null : Math.max(0, Math.min(100, Math.round(+it.pct)));
       const day = it.day != null ? it.day : (it.dayLabel ? Y.dayFromLabel(it.dayLabel, now) : null);
+      // a history reading needs its day: without one it didn't come from the history list
+      if (source !== 'thumbnail' && day == null) continue;
       const item = { pct, day, durationSec: it.durationSec || null };
       let before = null, kind = null;
       if (pct != null) {
@@ -144,6 +147,36 @@
     return true;
   }
 
+  /** [{ day, ids }] newest first from parsed items (one page of history). */
+  function listFromItems(items) {
+    const by = new Map();
+    for (const it of items) { if (it.day == null) continue; if (!by.has(it.day)) by.set(it.day, []); by.get(it.day).push(it.id); }
+    return [...by.entries()].sort((a, b) => b[0] - a[0]).map(([day, ids]) => ({ day, ids }));
+  }
+
+  /** Drop synced entries that YouTube's history list contradicts (see ytsync.contradicted). */
+  async function verify(list, more, now) {
+    if (!list.length) return 0;
+    const from = list[list.length - 1].day;
+    const events = [];
+    await log.flush();
+    await db.eachEvent(from, now, (e) => { if (e.type === 'historical_watch') events.push(e); });
+    const ids = Y.contradicted(list, more, events, now);
+    if (!ids.length) return 0;
+    await db.deleteEventIds(ids);
+    await log.record({ type: 'youtube_sync', surface: 'background', data: { trigger: 'verify', state: 'removed', items: list.reduce((n, s) => n + s.ids.length, 0), removed: ids.length } });
+    return ids.length;
+  }
+
+  /** The history page as shown (content script): [{ label, ids }] newest first. */
+  async function historyList(sections, more) {
+    const cfg = await store.getSettings();
+    if (!cfg.ytHistorySync) return 0;
+    const now = Date.now();
+    const list = sections.map((s) => ({ day: Y.dayFromLabel(s.label, now), ids: s.ids }));
+    return verify(list, more, now);
+  }
+
   async function undo() {
     const st = await getState();
     let n = 0;
@@ -176,5 +209,5 @@
 
   async function dismiss() { await setState({ changes: [], changesAt: 0 }); return true; }
 
-  root.WL.ytsyncBg = { sync, ingest, undo, status, dismiss, historyScrolled };
+  root.WL.ytsyncBg = { sync, ingest, undo, status, dismiss, historyScrolled, historyList };
 })(globalThis);

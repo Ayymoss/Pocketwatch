@@ -97,6 +97,11 @@
         };
       });
     },
+    /** Delete events by their ids. Returns how many went. */
+    deleteEventIds(ids) {
+      if (!ids.length) return Promise.resolve(0);
+      return tx('events', 'readwrite', (s, set) => { for (const id of ids) s.delete(id); set(ids.length); });
+    },
     /** Delete imported YouTube Music plays (no longer kept). Returns how many went. */
     deleteMusicHistory() {
       return tx('events', 'readwrite', (s, set) => {
