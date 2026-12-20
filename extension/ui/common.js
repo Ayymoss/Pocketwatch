@@ -71,7 +71,7 @@
     else {
       if (where) s += ' ' + where;
       if (c.fromVideoTitle) s += ` while watching “${c.fromVideoTitle}”`;
-      if (how && c.source !== 'gather_tabs') s += ` (${how})`;
+      if (how) s += ` (${how})`;
     }
     return s;
   }
@@ -125,8 +125,40 @@
     return box;
   }
 
+  // ---------- toast (non-blocking feedback, optional Undo) ----------
+  let toastEl = null, toastTimer = null;
+  function toast(text, opts) {
+    opts = opts || {};
+    if (!toastEl) {
+      toastEl = el('div', { class: 'wl-toast', role: 'status', 'aria-live': 'polite' });
+      document.body.append(toastEl);
+    }
+    const hide = () => toastEl.classList.remove('show');
+    toastEl.textContent = '';
+    toastEl.append(el('span', { text }));
+    if (opts.undo) {
+      toastEl.append(el('button', { type: 'button', class: 'btn small', text: 'Undo', onclick: async () => {
+        hide();
+        if (opts.featureId) feature('undo_toast', 'used', { for: opts.featureId });
+        await opts.undo();
+      } }));
+      feature('undo_toast', 'exposed');
+    }
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hide, opts.ms || (opts.undo ? 6000 : 3500));
+  }
+
+  function download(name, data, type) {
+    const blob = data instanceof Blob ? data : new Blob([data], { type });
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
   window.addEventListener('error', (e) => log('error', { where: SURFACE, message: String(e.message).slice(0, 500), stack: String(e.error && e.error.stack || '').split('\n').slice(0, 12).join('\n') }));
   window.addEventListener('unhandledrejection', (e) => log('error', { where: SURFACE + '_rejection', message: String(e.reason && e.reason.message || e.reason).slice(0, 500) }));
 
-  root.UI = { SURFACE, send, log, feature, el, thumbSrc, title, durationText, remainingText, contextLine, gatherPanel };
+  root.UI = { SURFACE, send, log, feature, el, thumbSrc, title, durationText, remainingText, contextLine, gatherPanel, toast, download };
 })(globalThis);

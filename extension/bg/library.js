@@ -109,7 +109,7 @@
       if ((cur.note || '') === note) return null;
       return Object.assign({}, cur, { note: note || null, updatedAt: Date.now(), touchedAt: Date.now() });
     });
-    await log.record({ type: 'video_noted', videoId: id, surface, data: { length: note.length, had } });
+    if (rec) await log.record({ type: 'video_noted', videoId: id, surface, data: { length: note.length, had } });
     return rec;
   }
 

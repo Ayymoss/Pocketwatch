@@ -214,6 +214,8 @@
 
   // ---------- "Fill my evening": 10 s countdown to the next item ----------
   let countdown = null;
+  let resumeCleanup = null;
+  function clearResumePrompt() { if (resumeCleanup) { resumeCleanup(); resumeCleanup = null; } }
   function stopCountdown() { if (countdown) { clearInterval(countdown.timer); clearInterval(countdown.autonav); countdown.el.remove(); countdown = null; } }
   async function eveningEnded(id) {
     let r;
@@ -245,7 +247,7 @@
     go.focus();
   }
   // leaving the video (SPA navigation), replaying or seeking drops a countdown that no longer applies
-  document.addEventListener('yt-navigate-start', stopCountdown);
+  document.addEventListener('yt-navigate-start', () => { stopCountdown(); clearResumePrompt(); });
   for (const ev of ['seeking', 'play']) document.addEventListener(ev, (e) => { if (countdown && e.target && e.target.tagName === 'VIDEO') stopCountdown(); }, true);
 
   document.addEventListener('visibilitychange', C.guard('visibility', () => {
@@ -275,6 +277,7 @@
   }
 
   function showResumePrompt(s, pos) {
+    clearResumePrompt();
     const player = first(document, 'player');
     if (!player) return;
     const target = Math.max(0, pos - (s.settings.resumeRewindSec || 5));
@@ -288,16 +291,19 @@
     player.appendChild(box);
     C.feature('resume_prompt', 'exposed');
     let done = false;
+    const timer = setTimeout(() => close('ignored'), 12000);
     const close = (outcome) => {
-      if (done) return; done = true; box.remove();
+      if (done) return; done = true; clearTimeout(timer); box.remove();
+      if (resumeCleanup === cleanup) resumeCleanup = null;
       if (outcome !== 'ignored') s.authoritative = true; // I chose: resume, or watch from here
       if (outcome === 'accepted') C.feature('resume_prompt', 'used', { outcome });
       else C.logEvent('friction', { kind: outcome === 'declined' ? 'resume_declined' : 'resume_ignored', featureId: 'resume_prompt' }, { videoId: s.id });
     };
+    const cleanup = () => { if (done) return; done = true; clearTimeout(timer); box.remove(); };
+    resumeCleanup = cleanup;
     for (const t of ['click', 'mousedown', 'pointerdown', 'dblclick']) box.addEventListener(t, (e) => e.stopPropagation());
     yes.addEventListener('click', () => { if (video) video.currentTime = target; close('accepted'); });
     no.addEventListener('click', () => close('declined'));
-    setTimeout(() => close('ignored'), 12000);
   }
 
   // ---------- library button next to Like/Share ----------
@@ -354,42 +360,33 @@
     return w;
   }
 
-  let menu = null;
   function openWatchMenu(anchor, id) {
-    if (menu) { menu.remove(); menu = null; return; }
-    menu = document.createElement('div');
-    menu.className = 'wl-menu';
     const st = C.stateOf(id) || {};
     const items = [];
-    if (st.status !== 'completed') items.push(['Mark complete', 'item_complete', async () => {
+    const wrapItem = (label, fid, fn) => [label, () => {
+      if (fid) C.feature(fid, 'used', { via: 'watch_menu' });
+      return fn();
+    }];
+    if (st.status !== 'completed') items.push(wrapItem('Mark complete', 'item_complete', async () => {
       await C.send({ type: 'status', id, action: 'complete', source: 'watch_menu', surface: 'watch' });
       if (cur && cur.id === id) cur.noAutoComplete = false;
       C.toast('Marked complete', { featureId: 'item_complete', undo: () => C.send({ type: 'status', id, action: 'uncomplete', source: 'undo', surface: 'watch' }) });
-    }]);
-    items.push(['Reset progress', 'item_reset', async () => {
+    }));
+    items.push(wrapItem('Reset progress', 'item_reset', async () => {
       const before = await C.send({ type: 'get', id });
       await C.send({ type: 'status', id, action: 'reset', source: 'watch_menu', surface: 'watch' });
       C.toast('Progress reset', { featureId: 'item_reset', undo: () => C.send({ type: 'restore', record: before, source: 'undo_reset', surface: 'watch' }) });
-    }]);
-    items.push(['Open in library', null, () => C.send({ type: 'openLibrary', focus: id, surface: 'watch' })]);
-    items.push(['Remove from library', 'item_remove', async () => {
+    }));
+    items.push(wrapItem('Open in library', null, () => C.send({ type: 'openLibrary', focus: id, surface: 'watch' })));
+    items.push(wrapItem('Remove from library', 'item_remove', async () => {
       const rec = await C.send({ type: 'remove', id, source: 'watch_menu', surface: 'watch' });
       if (cur && cur.id === id) { cur.record = null; cur.tracked = !!cur.settings.trackAll; }
       C.toast('Removed from library', { featureId: 'item_remove', undo: async () => {
         await C.send({ type: 'restore', record: rec, source: 'undo_remove', surface: 'watch' });
         if (cur && cur.id === id) { cur.record = rec; cur.tracked = true; }
       } });
-    }]);
-    for (const [label, fid, fn] of items) {
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
-      b.addEventListener('click', C.guard('watch_menu', (ev) => { ev.stopPropagation(); if (fid) C.feature(fid, 'used', { via: 'watch_menu' }); menu.remove(); menu = null; return fn(); }));
-      menu.appendChild(b);
-    }
-    const r = anchor.getBoundingClientRect();
-    menu.style.top = Math.round(r.bottom + 6) + 'px';
-    menu.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 210, r.left))) + 'px';
-    document.documentElement.appendChild(menu);
-    setTimeout(() => document.addEventListener('click', () => { if (menu) { menu.remove(); menu = null; } }, { once: true, capture: true }), 0);
+    }));
+    C.openMenu(anchor, items, { toggle: true, guardWhere: 'watch_menu', offsetY: 6, heightHint: 140, widthHint: 210 });
   }
 
   /** Save the current video (with position); optionally close the tab afterwards. */

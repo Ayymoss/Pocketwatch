@@ -1,6 +1,6 @@
 /* Settings tab: every option from the schema, data safety, logging controls and the recent-events viewer. */
 (function (root) {
-  const { send, el, feature, SURFACE } = root.UI;
+  const { send, el, feature, SURFACE, download, toast } = root.UI;
   const { SCHEMA } = root.WL.settings;
 
   function control(s, value, onChange) {
@@ -32,11 +32,6 @@
       return box;
     }
     return el('span', { text: String(value) });
-  }
-
-  function download(name, text, type) {
-    const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
-    document.body.append(a); a.click(); a.remove();
   }
 
   /** Paste any text containing YouTube links; each becomes a library entry (a &t= is the start position). */
@@ -131,7 +126,7 @@
           const text = [JSON.stringify(header)].concat(events.map((e) => JSON.stringify(e))).join('\n') + '\n';
           if (fmt.value === 'jsonl.gz') {
             const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-            const a = el('a', { href: URL.createObjectURL(gz), download: `pocketwatch-log-${stamp}.jsonl.gz` }); document.body.append(a); a.click(); a.remove();
+            download(`pocketwatch-log-${stamp}.jsonl.gz`, gz, 'application/gzip');
           } else download(`pocketwatch-log-${stamp}.jsonl`, text, 'application/x-ndjson');
         }
         feature('log_export', 'used', { format: fmt.value, events: events.length });
@@ -229,8 +224,8 @@
         const parsed = JSON.parse(await f.text());
         feature('import_json', 'used');
         const r = await send({ type: 'importData', data: parsed, surface: SURFACE });
-        alert(`Imported: ${r.added} new, ${r.merged} merged with existing${r.skipped ? `, ${r.skipped} skipped` : ''}. A backup was taken first.`);
-      } catch (e) { alert('Import failed: ' + (e && e.message || e)); }
+        toast(`Imported: ${r.added} new, ${r.merged} merged with existing${r.skipped ? `, ${r.skipped} skipped` : ''}. A backup was taken first.`, { ms: 5000 });
+      } catch (e) { toast('Import failed: ' + (e && e.message || e), { ms: 6000 }); }
     });
     feature('import_json', 'exposed');
     const csvBtn = el('button', { class: 'btn', text: 'Export library (CSV)' });
@@ -255,7 +250,7 @@
         if (!confirm(`Replace the current library with the backup from ${new Date(b.ts).toLocaleString()} (${b.count} videos)?\n\nThe current library is backed up first.`)) return;
         feature('backup_restore', 'used');
         const n = await send({ type: 'restoreBackup', id: b.id });
-        alert(`Restored ${n} videos.`);
+        toast(`Restored ${n} videos.`);
       });
       const dl = el('button', { class: 'btn small', text: 'Save to Downloads', title: 'Save this backup as a JSON file' });
       dl.addEventListener('click', async () => {
@@ -296,7 +291,7 @@
       if (!confirm(`Delete log events older than ${d} days? This cannot be undone.`)) return;
       feature('log_delete', 'used', { days: d });
       const n = await send({ type: 'deleteLogs', beforeTs: Date.now() - d * 86400000 });
-      alert(`Deleted ${n} events.`); render(main, settings, onSaved);
+      toast(`Deleted ${n} events.`); render(main, settings, onSaved);
     });
     logSec.append(el('div', { class: 'row' }, delAll, delOld, days));
     logSec.append(exportSection());

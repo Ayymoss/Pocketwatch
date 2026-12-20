@@ -53,7 +53,7 @@
     C.logEvent('feed_impressions', { n: items.length, items });
   }
   function scanCards() {
-    if (!io || !settings().logImpressions || settings().logPaused || !IMP_SURFACES.has(C.surface())) return;
+    if (document.hidden || !io || !settings().logImpressions || settings().logPaused || !IMP_SURFACES.has(C.surface())) return;
     for (const card of S.all(document, 'card')) {
       if (observed.has(card)) continue;
       observed.add(card);
@@ -65,7 +65,7 @@
   let loadAt = 0, lastSettingsClick = 0, lastQuality = null, lastCaptions = null, lastTheatre = null;
   function playerApi() { const mp = S.first(document, 'player'); return mp && mp.wrappedJSObject; }
   function pollPlayer() {
-    if (C.surface() !== 'watch' || !settings().logWatching || settings().logPaused) return;
+    if (document.hidden || C.surface() !== 'watch' || !settings().logWatching || settings().logPaused) return;
     const vid = (U.parseVideoUrl(location.href) || {}).id || null;
     try {
       const api = playerApi();

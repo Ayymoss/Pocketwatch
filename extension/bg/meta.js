@@ -105,7 +105,9 @@
         if (initial) chapters = parse.findChapters(initial);
         if (meta) source = 'watch_page';
       }
-    } catch (e) { /* fall through to oEmbed */ }
+    } catch (e) {
+      if (!e || e.message !== 'rate limited') log.error('meta_watch_page', e); // fall through to oEmbed
+    }
     if (!meta || !meta.originalTitle) {
       try {
         const res = await timedFetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
@@ -331,5 +333,5 @@
     return n;
   }
 
-  root.WL.meta = { enqueue, kick, sweep, segmentsFor, hashPrefix, refreshIntegrations, checkAvailability };
+  root.WL.meta = { enqueue, kick, sweep, segmentsFor, hashPrefix, refreshIntegrations, checkAvailability, timedFetch };
 })(globalThis);

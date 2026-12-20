@@ -112,6 +112,50 @@
   function onIndex(fn) { indexListeners.add(fn); }
   function getSettings() { return settings || (root.WL.settings ? root.WL.settings.DEFAULTS : {}); }
 
+  // ---------- floating menu (shared by thumbnails and watch page) ----------
+  let menuEl = null, menuAnchor = null;
+  function onMenuOutside(ev) { if (menuEl && !menuEl.contains(ev.target)) closeMenu(); }
+  function onMenuKey(ev) { if (ev.key === 'Escape') closeMenu(); }
+  function closeMenu() {
+    if (!menuEl) return;
+    menuEl.remove(); menuEl = null; menuAnchor = null;
+    document.removeEventListener('click', onMenuOutside, true);
+    document.removeEventListener('keydown', onMenuKey, true);
+  }
+  function openMenu(anchor, items, opts) {
+    opts = opts || {};
+    if (menuEl && menuAnchor === anchor && opts.toggle) { closeMenu(); return null; }
+    closeMenu();
+    const el = document.createElement('div');
+    el.className = 'wl-menu';
+    for (const [label, fn] of items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.addEventListener('click', guard(opts.guardWhere || 'menu', (ev) => {
+        ev.stopPropagation(); ev.preventDefault();
+        closeMenu();
+        return fn();
+      }));
+      el.appendChild(b);
+    }
+    const r = anchor.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - (opts.heightHint || 160));
+    const maxLeft = Math.max(8, window.innerWidth - (opts.widthHint || 210));
+    el.style.top = Math.round(Math.min(maxTop, r.bottom + (opts.offsetY != null ? opts.offsetY : 4))) + 'px';
+    el.style.left = Math.round(Math.max(8, Math.min(maxLeft, r.left))) + 'px';
+    document.documentElement.appendChild(el);
+    menuEl = el; menuAnchor = anchor;
+    setTimeout(() => {
+      if (menuEl !== el) return;
+      document.addEventListener('click', onMenuOutside, true);
+      document.addEventListener('keydown', onMenuKey, true);
+    }, 0);
+    return el;
+  }
+  window.addEventListener('scroll', closeMenu, { passive: true });
+  document.addEventListener('yt-navigate-start', closeMenu);
+
   window.addEventListener('pagehide', () => flush(true));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(true); });
 
@@ -122,5 +166,5 @@
   });
 
   loadIndex();
-  root.WLC = { send, surface, logEvent, flush, feature, newPageView, exposedCounts, guard, reportError, toast, stateOf, chapterStrip, onIndex, getSettings, loadIndex };
+  root.WLC = { send, surface, logEvent, flush, feature, newPageView, exposedCounts, guard, reportError, toast, openMenu, closeMenu, stateOf, chapterStrip, onIndex, getSettings, loadIndex };
 })(globalThis);

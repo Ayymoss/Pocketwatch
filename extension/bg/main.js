@@ -180,7 +180,7 @@
       const ids = (Array.isArray(m.ids) ? m.ids : []).filter((id) => U.isValidId(id)).slice(0, 20);
       return Promise.all(ids.map(async (id) => {
         try {
-          const res = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
+          const res = await meta.timedFetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
           if (!res.ok) return { id, title: null, gone: res.status === 404 || res.status === 400 || res.status === 401 };
           const j = await res.json();
           return { id, title: j.title || null, channel: j.author_name || null };
@@ -380,7 +380,7 @@
 
   root.WL.handlers = handlers; // used by tests and other background modules
   browser.runtime.onMessage.addListener((m, sender) => {
-    const h = m && handlers[m.type];
+    const h = m && typeof m.type === 'string' && Object.hasOwn(handlers, m.type) ? handlers[m.type] : null;
     if (!h) return undefined;
     return Promise.resolve().then(() => h(m, sender)).catch((e) => {
       log.error('msg_' + m.type, e);

@@ -144,49 +144,36 @@
   }
 
   // ---------- menu for saved videos ----------
-  let menuEl = null;
-  function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } }
   function openMenu(btn, id, surf) {
-    closeMenu();
     C.feature('thumb_menu', 'exposed', null, surf);
     const st = C.stateOf(id);
-    menuEl = document.createElement('div');
-    menuEl.className = 'wl-menu';
+    const wrapItem = (label, fn) => [label, () => {
+      C.feature('thumb_menu', 'used', { item: label }, surf);
+      return fn();
+    }];
     const items = [];
-    if (st.status !== 'completed') items.push(['Mark complete', async () => {
+    if (st.status !== 'completed') items.push(wrapItem('Mark complete', async () => {
       C.feature('item_complete', 'used', { via: 'thumb_menu' }, surf);
       await C.send({ type: 'status', id, action: 'complete', source: 'thumb_menu', surface: surf });
       C.toast('Marked complete', { featureId: 'item_complete', undo: () => C.send({ type: 'status', id, action: 'uncomplete', source: 'undo', surface: surf }) });
-    }]);
-    if (st.status === 'queued' || st.status === 'in_progress') items.push(['Archive', async () => {
+    }));
+    if (st.status === 'queued' || st.status === 'in_progress') items.push(wrapItem('Archive', async () => {
       C.feature('item_archive', 'used', { via: 'thumb_menu', action: 'archive' }, surf);
       await C.send({ type: 'status', id, action: 'archive', source: 'thumb_menu', surface: surf });
       C.toast('Archived', { featureId: 'item_archive', undo: () => C.send({ type: 'status', id, action: 'restore', source: 'undo', surface: surf }) });
-    }]);
-    if (st.status === 'archived') items.push(['Restore', () => {
+    }));
+    if (st.status === 'archived') items.push(wrapItem('Restore', () => {
       C.feature('item_archive', 'used', { via: 'thumb_menu', action: 'restore' }, surf);
       return C.send({ type: 'status', id, action: 'restore', source: 'thumb_menu', surface: surf });
-    }]);
-    items.push(['Open in library', () => { C.send({ type: 'openLibrary', focus: id, surface: surf }); }]);
-    items.push(['Remove from library', async () => {
+    }));
+    items.push(wrapItem('Open in library', () => { C.send({ type: 'openLibrary', focus: id, surface: surf }); }));
+    items.push(wrapItem('Remove from library', async () => {
       C.feature('item_remove', 'used', { via: 'thumb_menu' }, surf);
       const rec = await C.send({ type: 'remove', id, source: 'thumb_menu', surface: surf });
       C.toast('Removed from library', { featureId: 'item_remove', undo: () => C.send({ type: 'restore', record: rec, source: 'undo_remove', surface: surf }) });
-    }]);
-    for (const [label, fn] of items) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      b.addEventListener('click', C.guard('thumb_menu', (ev) => { ev.stopPropagation(); ev.preventDefault(); C.feature('thumb_menu', 'used', { item: label }, surf); closeMenu(); return fn(); }));
-      menuEl.appendChild(b);
-    }
-    const r = btn.getBoundingClientRect();
-    menuEl.style.top = Math.round(Math.min(window.innerHeight - 140, r.bottom + 4)) + 'px';
-    menuEl.style.left = Math.round(Math.min(window.innerWidth - 200, r.left)) + 'px';
-    document.documentElement.appendChild(menuEl);
-    setTimeout(() => document.addEventListener('click', closeMenu, { once: true, capture: true }), 0);
+    }));
+    C.openMenu(btn, items, { guardWhere: 'thumb_menu', offsetY: 4, heightHint: 140, widthHint: 200 });
   }
-  window.addEventListener('scroll', closeMenu, { passive: true });
 
   // ---------- scanning ----------
   function hostFor(anchor) {
@@ -250,7 +237,7 @@
 
   // ---------- YouTube's own progress (any device) for sync: see bg/ytsync.js ----------
   const sentReading = new Map(); // id(@day) -> pct last sent
-  const pendingReading = new Map();
+  const pendingReading = { history_page: new Map(), thumbnail: new Map() };
   let readingTimer = null;
   function harvest(a, host, id) {
     const s = C.getSettings();
@@ -260,7 +247,7 @@
     const bar = first(card, 'resumeBar');
     const w = bar && bar.style && bar.style.width;
     const pct = w && /%$/.test(w) ? Math.round(parseFloat(w)) : null;
-    let key, item;
+    let key, item, source;
     if (onHistory) {
       // only entries of the history list itself, under a day heading. Anything else on the page (the home
       // feed or a watch page still on screen during navigation, a hidden page YouTube keeps) is not history.
@@ -273,6 +260,7 @@
       key = id + '@' + dayLabel;
       if (sentReading.has(key) && sentReading.get(key) === pct) return;
       const info = cardInfo(a, host);
+      source = 'history_page';
       item = { id, pct, dayLabel, title: info.domTitle, channel: info.domChannel, durationSec: info.domDurationSec };
     } else {
       // elsewhere only library videos that YouTube says are further along than I have them
@@ -280,20 +268,24 @@
       if (pct == null || !st || st.status === 'completed' || pct <= (st.pct || 0) + 1) return;
       key = id;
       if (sentReading.get(key) === pct) return;
+      source = 'thumbnail';
       item = { id, pct };
     }
-    pendingReading.set(key, item);
+    pendingReading[source].set(key, { item, surface: C.surface() });
     if (!readingTimer) readingTimer = setTimeout(C.guard('send_readings', sendReadings), 3000);
   }
   function sendReadings() {
     readingTimer = null;
-    if (!pendingReading.size) return;
-    const items = [], keys = [];
-    for (const [k, v] of pendingReading) { items.push(v); keys.push([k, v.pct]); }
-    pendingReading.clear();
-    const source = C.surface() === 'history' ? 'history_page' : 'thumbnail';
-    for (const [k, p] of keys) sentReading.set(k, p);
-    C.send({ type: 'ytItems', source, items, surface: C.surface() }).catch(() => {});
+    for (const source of ['history_page', 'thumbnail']) {
+      const bucket = pendingReading[source];
+      if (!bucket.size) continue;
+      const items = [], keys = [];
+      let surf = source === 'history_page' ? 'history' : C.surface();
+      for (const [k, entry] of bucket) { items.push(entry.item); keys.push([k, entry.item.pct]); surf = entry.surface; }
+      bucket.clear();
+      for (const [k, p] of keys) sentReading.set(k, p);
+      C.send({ type: 'ytItems', source, items, surface: surf }).catch(() => {});
+    }
   }
 
   function queueScan() {
@@ -396,7 +388,7 @@
     if (healthTimer) { clearTimeout(healthTimer); reportHealth(); }
     C.newPageView();
     pageViewStart = Date.now();
-    closeMenu();
+    C.closeMenu();
     for (const [k, v] of hist) if (!v) hist.delete(k); // a video finished since then is now watched
     queueScan();
     const s = C.surface();

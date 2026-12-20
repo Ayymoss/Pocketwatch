@@ -23,7 +23,8 @@
     // Completed = one timeline: finished library videos + watch history (Takeout + this browser)
     histSrc: localStorage.getItem('wl-hist-src') || 'all',
     historyEvents: null, historyRows: [],
-    len: '', tag: '', added: '', selecting: false, selected: new Set(), openSeries: new Set(), stackOf: new Map(), stackChild: new Set(), series: null, seriesOv: {},
+    len: '', tag: '', added: '', selecting: false, selected: new Set(), openSeries: new Set(), stackOf: new Map(), stackChild: new Set(), stackGroupById: new Map(), series: null, seriesOv: {},
+    historyLoadedAt: 0, lastList: [], lastSelId: null, bulkPrompt: null,
   };
   const F = WL.filter;
   const isPage = () => state.view === 'settings' || state.view === 'insights' || state.view === 'usage';
@@ -46,7 +47,7 @@
   /** One stack per series in Continue / Queued: the first part in series order leads, the rest fold under it. */
   function stackSeries(list) {
     const S = state.series;
-    state.stackOf = new Map(); state.stackChild = new Set();
+    state.stackOf = new Map(); state.stackChild = new Set(); state.stackGroupById = new Map();
     if (!S || !S.groups.length) return list;
     const groups = new Map(S.groups.map((g) => [g.key, g]));
     const inList = new Map(list.map((r) => [r.id, r]));
@@ -60,6 +61,7 @@
       const members = g.ids.map((id) => inList.get(id)).filter(Boolean);
       if (members.length < 2) { out.push(r); continue; }
       state.stackOf.set(members[0].id, { g, members });
+      for (const m of members) state.stackGroupById.set(m.id, g);
       out.push(members[0]);
       if (state.openSeries.has(k)) for (const m of members.slice(1)) { state.stackChild.add(m.id); out.push(m); }
     }
@@ -188,10 +190,12 @@
   }
 
   /** Watch history straight from the log (read-only here; the library stays small). */
-  async function loadHistory() {
+  async function loadHistory(force) {
+    if (!force && state.historyEvents && Date.now() - state.historyLoadedAt < 30000) return;
     await send({ type: 'flushLog' });
     const [imported, local] = await Promise.all([WL.db.eventsByType('historical_watch'), WL.db.eventsByType('watch_summary')]);
     state.historyEvents = imported.concat(local);
+    state.historyLoadedAt = Date.now();
     rebuildHistory();
   }
   function rebuildHistory() {
@@ -226,7 +230,7 @@
       if (!x || (!x.title && !x.gone)) continue; // network error: try again next render
       looked.set(x.id, { title: x.title, channel: x.channel || null, gone: !!x.gone });
       for (const r of state.historyRows) if (r.id === x.id) applyLookedUp(r);
-      for (const node of document.querySelectorAll(`.item.hist[data-id="${x.id}"]`)) {
+      for (const node of document.querySelectorAll(`.item.hist[data-id="${CSS.escape(x.id)}"]`)) {
         const t = node.querySelector('.t');
         if (t) t.textContent = x.title || 'Deleted or private video';
         const meta = node.querySelector('.meta');
@@ -275,7 +279,7 @@
       const pos = new Map(list.map((r, i) => [r, i]));
       list.sort((a, b) => (n[b.channel || ''] - n[a.channel || '']) || (a.channel || '~').localeCompare(b.channel || '~') || pos.get(a) - pos.get(b));
     }
-    state.stackOf = new Map(); state.stackChild = new Set();
+    state.stackOf = new Map(); state.stackChild = new Set(); state.stackGroupById = new Map();
     if ((state.view === 'queued' || state.view === 'continue') && !state.q) list = stackSeries(list);
     return list;
   }
@@ -311,7 +315,7 @@
     const doneWeek = state.records.filter((r) => r.completedAt && r.completedAt > weekAgo).length;
     const done = state.records.filter((r) => r.status === 'completed').length;
     s.textContent = '';
-    s.append(el('div', { text: `${Math.round(queuedSec / 3600)} h queued` }), el('div', { text: `${done} watched · ${doneWeek} this week` }));
+    s.append(el('div', { text: `${queuedSec ? format.human(queuedSec) : '0 min'} queued` }), el('div', { text: `${done} watched · ${doneWeek} this week` }));
   }
 
   function itemNode(r, i) {
@@ -348,7 +352,7 @@
     if (state.selecting) {
       const cb = el('input', { type: 'checkbox', class: 'sel-cb', 'aria-label': 'Select' });
       cb.checked = state.selected.has(r.id);
-      cb.addEventListener('change', () => { toggleSel(r.id, cb.checked); });
+      cb.addEventListener('click', (e) => { toggleSel(r.id, cb.checked, e.shiftKey); });
       node.prepend(cb); node.classList.add('selecting');
     }
     if (state.openDetails.has(r.id)) node.append(detailsNode(r));
@@ -428,13 +432,37 @@
       const done = cp.filter((c) => c.watched).length;
       row('Chapters', el('div', {}, strip, el('div', { class: 'small', text: `${done} of ${cp.length} watched` })));
     }
+    const tagSaved = el('span', { class: 'small save-ind' });
     const tagIn = el('input', { type: 'text', class: 'tags-in', value: (r.tags || []).join(', '), placeholder: 'comma-separated, e.g. talks, maths', 'aria-label': 'Tags' });
-    tagIn.addEventListener('change', async () => { feature('item_tags', 'used'); await send({ type: 'setTags', id: r.id, tags: F.parseTags(tagIn.value), surface: SURFACE }); });
-    dl.append(el('dt', { text: 'Tags' }), el('dd', {}, tagIn));
+    let tagTimer = null, lastTagsVal = tagIn.value;
+    const saveTags = async () => {
+      clearTimeout(tagTimer); tagTimer = null;
+      if (tagIn.value === lastTagsVal) return;
+      lastTagsVal = tagIn.value;
+      feature('item_tags', 'used');
+      await send({ type: 'setTags', id: r.id, tags: F.parseTags(tagIn.value), surface: SURFACE });
+      tagSaved.textContent = ' Saved';
+      setTimeout(() => { if (tagSaved.textContent === ' Saved') tagSaved.textContent = ''; }, 1500);
+    };
+    tagIn.addEventListener('input', () => { clearTimeout(tagTimer); tagTimer = setTimeout(saveTags, 500); });
+    tagIn.addEventListener('change', saveTags);
+    dl.append(el('dt', { text: 'Tags' }), el('dd', {}, tagIn, tagSaved));
+    const noteSaved = el('span', { class: 'small save-ind' });
     const note = el('textarea', { class: 'note-in', rows: '2', placeholder: 'Optional note (searchable)', 'aria-label': 'Note' });
     note.value = r.note || '';
-    note.addEventListener('change', async () => { feature('item_note', 'used'); await send({ type: 'setNote', id: r.id, note: note.value, surface: SURFACE }); });
-    dl.append(el('dt', { text: 'Note' }), el('dd', {}, note));
+    let noteTimer = null, lastNoteVal = note.value;
+    const saveNote = async () => {
+      clearTimeout(noteTimer); noteTimer = null;
+      if (note.value === lastNoteVal) return;
+      lastNoteVal = note.value;
+      feature('item_note', 'used');
+      await send({ type: 'setNote', id: r.id, note: note.value, surface: SURFACE });
+      noteSaved.textContent = ' Saved';
+      setTimeout(() => { if (noteSaved.textContent === ' Saved') noteSaved.textContent = ''; }, 1500);
+    };
+    note.addEventListener('input', () => { clearTimeout(noteTimer); noteTimer = setTimeout(saveNote, 500); });
+    note.addEventListener('change', saveNote);
+    dl.append(el('dt', { text: 'Note' }), el('dd', {}, note, noteSaved));
     if (s.viewCount != null) row('Views at save', Number(s.viewCount).toLocaleString());
     if (s.description) row('Description', el('div', { class: 'desc', text: s.description }));
     if (r.availability && r.availability.state === 'unavailable') {
@@ -498,6 +526,7 @@
     document.getElementById('layout').textContent = state.layout === 'grid' ? 'List' : 'Grid';
     main.className = state.layout === 'grid' && !isSidebar ? 'grid' : '';
     const list = filtered();
+    state.lastList = list;
     main.textContent = '';
     const sb = syncBanner(); if (sb) main.append(sb);
     if (state.view === 'completed') { main.append(historyBar()); feature('completed_history', 'exposed'); }
@@ -539,8 +568,8 @@
       }
       if (state.stackChild.has(r.id) && box) {
         node.classList.add('in-series');
-        const info = [...state.stackOf.values()].find((x) => x.g.ids.includes(r.id));
-        if (info) partBadge(node, info.g, r.id);
+        const g = state.stackGroupById.get(r.id);
+        if (g) partBadge(node, g, r.id);
         box.lastElementChild.append(node);
         return;
       }
@@ -589,52 +618,99 @@
 
   // bulk selection
   const bulkBar = document.getElementById('bulk');
-  function toggleSel(id, on) {
+  function toggleSel(id, on, shift) {
     if (on == null) on = !state.selected.has(id);
+    if (shift && state.lastSelId && state.lastSelId !== id) {
+      const shown = state.lastList.slice(0, state.shown).filter((r) => !isHist(r));
+      const a = shown.findIndex((r) => r.id === state.lastSelId);
+      const b = shown.findIndex((r) => r.id === id);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        for (let i = lo; i <= hi; i++) {
+          const rid = shown[i].id;
+          if (on) state.selected.add(rid); else state.selected.delete(rid);
+          const n = main.querySelector(`.item[data-id="${CSS.escape(rid)}"]`);
+          if (n) { n.classList.toggle('picked', on); const cb = n.querySelector('.sel-cb'); if (cb) cb.checked = on; }
+        }
+        state.lastSelId = id;
+        renderBulk();
+        return;
+      }
+    }
     if (on) state.selected.add(id); else state.selected.delete(id);
+    state.lastSelId = id;
     renderBulk();
     const n = main.querySelector(`.item[data-id="${CSS.escape(id)}"]`);
     if (n) { n.classList.toggle('picked', on); const cb = n.querySelector('.sel-cb'); if (cb) cb.checked = on; }
+  }
+  function openBulkPrompt(kind) {
+    state.bulkPrompt = kind;
+    renderBulk();
+    const inp = bulkBar.querySelector('.bulk-prompt-in');
+    if (inp) inp.focus();
   }
   function renderBulk() {
     const on = state.selecting && !isPage();
     bulkBar.hidden = !on;
     document.getElementById('select').setAttribute('aria-pressed', String(state.selecting));
-    if (!on) return;
+    if (!on) { state.bulkPrompt = null; return; }
     const ids = [...state.selected];
     const go = (action, label, extra) => el('button', { class: 'btn', text: label, disabled: !ids.length, onclick: () => doBulk(action, extra) });
     bulkBar.textContent = '';
+    if (state.bulkPrompt) {
+      const cfg = {
+        tag: { placeholder: `Add tags to ${ids.length} video(s), comma-separated`, btn: 'Add tags' },
+        untag: { placeholder: `Remove tags from ${ids.length} video(s), comma-separated`, btn: 'Remove tags' },
+        make: { placeholder: `Name this series of ${ids.length} videos`, btn: 'Create series' },
+      }[state.bulkPrompt];
+      const inp = el('input', { type: 'text', class: 'bulk-prompt-in', placeholder: cfg.placeholder, 'aria-label': cfg.placeholder });
+      const submit = async () => {
+        const val = inp.value.trim();
+        const kind = state.bulkPrompt;
+        if (!val) return;
+        state.bulkPrompt = null;
+        if (kind === 'make') {
+          const recs = ids.map((id) => state.records.find((r) => r.id === id)).filter(Boolean)
+            .sort((a, b) => String(a.uploadDate || '').localeCompare(String(b.uploadDate || '')) || a.addedAt - b.addedAt);
+          feature('series_make', 'used', { n: recs.length });
+          await send({ type: 'seriesEdit', op: 'make', ids: recs.map((r) => r.id), title: val, surface: SURFACE });
+          state.selected.clear(); await load(); render();
+        } else {
+          const tags = F.parseTags(val);
+          if (!tags.length) { renderBulk(); return; }
+          await doBulk(kind, tags);
+        }
+      };
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
+        else if (e.key === 'Escape') { e.preventDefault(); state.bulkPrompt = null; renderBulk(); }
+      });
+      bulkBar.append(inp,
+        el('button', { class: 'btn primary', text: cfg.btn, onclick: submit }),
+        el('button', { class: 'link', text: 'Cancel', onclick: () => { state.bulkPrompt = null; renderBulk(); } }));
+      return;
+    }
     bulkBar.append(el('strong', { text: `${ids.length} selected` }),
-      el('button', { class: 'link', text: 'Select all shown', onclick: () => { filtered().slice(0, state.shown).filter((r) => !isHist(r)).forEach((r) => state.selected.add(r.id)); render(); } }),
-      el('button', { class: 'link', text: 'Clear', onclick: () => { state.selected.clear(); render(); } }),
+      el('button', { class: 'link', text: 'Select all shown', onclick: () => { state.lastList.slice(0, state.shown).filter((r) => !isHist(r)).forEach((r) => state.selected.add(r.id)); render(); } }),
+      el('button', { class: 'link', text: 'Clear', onclick: () => { state.selected.clear(); state.lastSelId = null; render(); } }),
       state.view !== 'completed' ? go('complete', 'Mark complete') : go('uncomplete', 'Mark not watched'),
       state.view === 'archived' ? go('restore', 'Restore') : state.view !== 'completed' ? go('archive', 'Archive') : null,
-      go('tag', 'Tag…'), go('untag', 'Untag…'),
-      el('button', { class: 'btn', text: 'Make series…', disabled: ids.length < 2, onclick: async () => {
-        const name = prompt(`Name this series of ${ids.length} videos (they are ordered by upload date; reorder in details):`);
-        if (!name) return;
-        const recs = ids.map((id) => state.records.find((r) => r.id === id)).filter(Boolean)
-          .sort((a, b) => String(a.uploadDate || '').localeCompare(String(b.uploadDate || '')) || a.addedAt - b.addedAt);
-        feature('series_make', 'used', { n: recs.length });
-        await send({ type: 'seriesEdit', op: 'make', ids: recs.map((r) => r.id), title: name, surface: SURFACE });
-        state.selected.clear(); await load(); render();
-      } }),
+      el('button', { class: 'btn', text: 'Tag…', disabled: !ids.length, onclick: () => openBulkPrompt('tag') }),
+      el('button', { class: 'btn', text: 'Untag…', disabled: !ids.length, onclick: () => openBulkPrompt('untag') }),
+      el('button', { class: 'btn', text: 'Make series…', disabled: ids.length < 2, onclick: () => openBulkPrompt('make') }),
       go('delete', 'Delete…'));
   }
-  async function doBulk(action) {
+  async function doBulk(action, tags) {
     const ids = [...state.selected];
     if (!ids.length) return;
-    let tags = null;
-    if (action === 'tag' || action === 'untag') {
-      tags = F.parseTags(prompt(action === 'tag' ? `Add tags to ${ids.length} video(s), comma-separated:` : `Remove tags from ${ids.length} video(s), comma-separated:`) || '');
-      if (!tags.length) return;
-    }
+    if ((action === 'tag' || action === 'untag') && (!tags || !tags.length)) return;
     if (action === 'delete' && !confirm(`Delete ${ids.length} video(s) from the library?\n\nTheir saved progress and context are removed. A backup is taken first (Settings → Data → Backups).`)) return;
     const fid = { complete: 'bulk_complete', uncomplete: 'bulk_complete', archive: 'bulk_archive', restore: 'bulk_restore', delete: 'bulk_delete', tag: 'bulk_tag', untag: 'bulk_tag' }[action];
     feature(fid, 'used', { n: ids.length, action });
-    const res = await send({ type: 'bulk', ids, action, tags, surface: SURFACE });
+    const res = await send({ type: 'bulk', ids, action, tags: tags || null, surface: SURFACE });
     if (action !== 'tag' && action !== 'untag') state.selected.clear();
     await load(); render();
+    if (action === 'delete') UI.toast(`Deleted ${res.changed} video${res.changed === 1 ? '' : 's'} (backup saved).`);
     return res;
   }
 
@@ -646,22 +722,33 @@
   async function setStatus(r, action, fid) {
     feature(fid, 'used', { action });
     await send({ type: 'status', id: r.id, action, source: SURFACE, surface: SURFACE });
+    if (action === 'complete') UI.toast('Marked complete', { featureId: fid, undo: () => send({ type: 'status', id: r.id, action: 'uncomplete', source: 'undo', surface: SURFACE }) });
+    else if (action === 'archive') UI.toast('Archived', { featureId: fid, undo: () => send({ type: 'status', id: r.id, action: 'restore', source: 'undo', surface: SURFACE }) });
   }
   async function removeItem(r) {
-    if (!confirm(`Remove “${title(r, state.settings)}” from the library?\n\nIts saved progress and context will be deleted.`)) return;
     feature('item_remove', 'used');
-    await send({ type: 'remove', id: r.id, source: SURFACE, surface: SURFACE });
+    const rec = await send({ type: 'remove', id: r.id, source: SURFACE, surface: SURFACE });
+    if (rec) UI.toast(`Removed “${title(r, state.settings)}”`, { featureId: 'item_remove', undo: () => send({ type: 'restore', record: rec, source: 'undo_remove', surface: SURFACE }) });
   }
   function toggleDetails(id) {
-    if (state.openDetails.has(id)) state.openDetails.delete(id);
-    else { state.openDetails.add(id); feature('item_details', 'used'); }
+    const opening = !state.openDetails.has(id);
+    if (opening) { state.openDetails.add(id); feature('item_details', 'used'); }
+    else state.openDetails.delete(id);
+    const node = main.querySelector(`.item[data-id="${CSS.escape(id)}"]`);
+    if (node) {
+      const existing = node.querySelector(':scope > .details');
+      if (opening && !existing) {
+        const r = state.records.find((x) => x.id === id);
+        if (r) { node.append(detailsNode(r)); return; }
+      } else if (!opening && existing) { existing.remove(); return; }
+    }
     render();
   }
 
   // ---------- controls ----------
   function setView(v) {
-    state.view = v; state.sel = -1; state.shown = PAGE; state.selected.clear();
-    if (v === 'completed') loadHistory().then(render);
+    state.view = v; state.sel = -1; state.shown = PAGE; state.selected.clear(); state.lastSelId = null; state.bulkPrompt = null;
+    if (v === 'completed') loadHistory().then(() => { if (state.view === 'completed') render(); });
     if (VIEWS[v] && VIEWS[v].feature) feature(VIEWS[v].feature, 'used');
     if (v === 'settings') feature('settings_page', 'used');
     delete main.dataset.drawn;
@@ -710,36 +797,62 @@
     gslot.hidden = !gslot.hidden;
   });
 
-  // keyboard: j/k move, Enter plays, / searches
+  // keyboard: j/k move, Enter plays, / searches, c completes, a archives, x selects
   let kbLogged = false;
+  function updateSelection(prev, next) {
+    const nodes = main.querySelectorAll('.item');
+    if (prev >= 0 && nodes[prev]) nodes[prev].classList.remove('sel');
+    if (next >= 0 && nodes[next]) { nodes[next].classList.add('sel'); nodes[next].scrollIntoView({ block: 'nearest' }); }
+  }
   document.addEventListener('keydown', (e) => {
     if ((e.target.matches && e.target.matches('input, select, textarea')) || e.ctrlKey || e.metaKey || e.altKey) {
       if (e.key === 'Escape' && e.target === q) q.blur();
       return;
     }
     if (isPage()) return;
-    const list = filtered().slice(0, state.shown);
+    const list = state.lastList.slice(0, state.shown);
     const kb = () => { if (!kbLogged) { kbLogged = true; feature('keyboard_nav', 'used', { key: e.key }); } };
     if (e.key === '/') { e.preventDefault(); kb(); q.focus(); return; }
     if (e.key === 'j' || e.key === 'k') {
+      if (!list.length) return;
       kb();
+      const prev = state.sel;
       state.sel = Math.max(0, Math.min(list.length - 1, state.sel + (e.key === 'j' ? 1 : -1)));
-      render();
-      const n = main.querySelector('.item.sel'); if (n) n.scrollIntoView({ block: 'nearest' });
+      updateSelection(prev, state.sel);
     } else if (e.key === 'Enter' && list[state.sel]) { kb(); play(list[state.sel]); }
+    else if (e.key === 'c' && list[state.sel] && !isHist(list[state.sel]) && list[state.sel].status !== 'completed') { kb(); setStatus(list[state.sel], 'complete', 'item_complete'); }
+    else if (e.key === 'a' && list[state.sel] && !isHist(list[state.sel]) && (list[state.sel].status === 'queued' || list[state.sel].status === 'in_progress')) { kb(); setStatus(list[state.sel], 'archive', 'item_archive'); }
     else if (e.key === 'x' && list[state.sel] && !isHist(list[state.sel])) { kb(); if (!state.selecting) { state.selecting = true; render(); } toggleSel(list[state.sel].id); }
-    else if (e.key === 'Escape' && state.selecting) { state.selecting = false; state.selected.clear(); render(); }
+    else if (e.key === 'Escape') {
+      if (state.selecting) { state.selecting = false; state.selected.clear(); state.lastSelId = null; state.bulkPrompt = null; render(); }
+      else if (state.openDetails.size) { state.openDetails.clear(); main.querySelectorAll('.item > .details').forEach((d) => d.remove()); }
+    }
   });
 
-  // live updates
-  let reloadTimer = null;
+  // live updates (deferred while editing a note/tag field inside #main so typing isn't interrupted)
+  let reloadTimer = null, reloadPending = false;
+  const editingInMain = () => {
+    const a = document.activeElement;
+    return a && main.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
+  };
+  async function flushReload() {
+    reloadPending = false;
+    await load();
+    render();
+  }
+  main.addEventListener('focusout', () => {
+    if (reloadPending) setTimeout(() => { if (reloadPending && !editingInMain()) flushReload(); }, 100);
+  });
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.settings) state.settings = WL.settings.withDefaults(changes.settings.newValue);
-    if (changes.ytSync && !isPage()) loadSync().then(() => { if (VIEWS[state.view]) render(); });
+    if (changes.ytSync && !isPage()) loadSync().then(() => { if (VIEWS[state.view] && !editingInMain()) render(); });
     if (Object.keys(changes).some((k) => k.startsWith('v:')) && !isPage()) {
       clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(async () => { await load(); render(); }, 300);
+      reloadTimer = setTimeout(() => {
+        if (editingInMain()) { reloadPending = true; return; }
+        flushReload();
+      }, 300);
     }
   });
 
