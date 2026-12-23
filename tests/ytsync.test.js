@@ -169,3 +169,20 @@ test('parseHistory: items outside a day section are not history', () => {
   assert.deepEqual(Y2.parseHistory(data, now).items.map((i) => i.id), ['InHistory01']);
   assert.deepEqual(Y2.parseHistory({ contents: [vr('Recommend01')] }, now).items, []);
 });
+
+test('contradicted: a list loaded before an entry was logged says nothing about it', () => {
+  const now = new Date(2026, 11, 20, 15, 0).getTime(), today = Y.midnight(now);
+  const e = { id: 9, type: 'historical_watch', surface: 'youtube_history', videoId: 'PhoneNoon01', ts: today + 12 * 3600e3, data: { source: 'youtube_history' } };
+  const list = [{ day: today, ids: ['Morning0001'] }, { day: today - Y.DAY, ids: [] }];
+  assert.deepEqual(Y.contradicted(list, true, [e], now, today + 9 * 3600e3), []);
+  assert.deepEqual(Y.contradicted(list, true, [e], now, today + 13 * 3600e3), [9]);
+});
+
+test('parseHistory: the list of ids includes Shorts, and is empty when a heading cannot be read', () => {
+  const now = new Date(2026, 11, 20, 15, 0).getTime();
+  const sec = (label, ...contents) => ({ itemSectionRenderer: { header: { h: { title: { simpleText: label } } }, contents } });
+  const vr = (id) => ({ videoRenderer: { videoId: id } }), short = (id) => ({ shortsLockupViewModel: { onTap: { reelWatchEndpoint: { videoId: id } } } });
+  const out = Y.parseHistory({ contents: [sec('Today', vr('Video000001'), short('Short000001'))] }, now);
+  assert.deepEqual([out.items.map((i) => i.id), out.list], [['Video000001'], [{ day: Y.midnight(now), ids: ['Video000001', 'Short000001'] }]]);
+  assert.deepEqual(Y.parseHistory({ contents: [sec('Today', vr('Video000001')), sec('Gestern', vr('Video000002'))] }, now).list, []);
+});

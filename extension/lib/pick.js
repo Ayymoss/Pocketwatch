@@ -7,7 +7,7 @@
   const model = WL.model;
   const BUDGETS = [15, 30, 60, 120]; // minutes; 120 means "2 hr+"
 
-  const active = (r) => (r.status === 'queued' || r.status === 'in_progress') && !(r.availability && r.availability.state === 'unavailable');
+  const active = model.isWatchable;
 
   /** Effective seconds left, optionally at a playback speed. null when the length is unknown. */
   function left(r, settings, speed) {

@@ -2,7 +2,7 @@
  * It plays in the single player tab, advances only on a real end of a video (after a 10 s cancelable countdown on
  * the watch page), and ends if that tab closes or goes somewhere else. */
 (function (root) {
-  const { store, log, library } = root.WL;
+  const { store, log, library, model } = root.WL;
   const U = root.WL.url;
   const KEY = 'eveningRun';
 
@@ -10,6 +10,7 @@
   async function put(run) { await browser.storage.session.set({ [KEY]: run }); }
   async function clear() { await browser.storage.session.remove(KEY); }
 
+  async function titleOf(rec, id) { return rec ? model.displayTitle(rec, (await store.getSettings()).showDeArrowTitle) : id; }
   const left = (run) => run.items.slice(run.index).reduce((a, x) => a + (x.leftSec || 0), 0);
   const summary = (run, extra) => Object.assign({ runId: run.runId, n: run.items.length, index: run.index, budgetSec: run.budgetSec,
     totalSec: run.items.reduce((a, x) => a + (x.leftSec || 0), 0), mood: run.mood || 'any', edits: run.edits || 0 }, extra || {});
@@ -51,7 +52,7 @@
       return { run: true, done: true };
     }
     const rec = await store.get(next.id);
-    return { run: true, seconds: 10, next: { id: next.id, title: (rec && (rec.dearrowTitle || rec.originalTitle || rec.domTitle)) || next.id, position: run.index + 2, n: run.items.length } };
+    return { run: true, seconds: 10, next: { id: next.id, title: await titleOf(rec, next.id), position: run.index + 2, n: run.items.length } };
   }
 
   /** Move to the next item (countdown ran out, or "Play now"). */
@@ -75,7 +76,7 @@
     if (!run) return null;
     const ids = run.items.map((x) => x.id);
     const recs = await Promise.all(ids.map((id) => store.get(id)));
-    return Object.assign({}, run, { leftSec: left(run), titles: recs.map((r, i) => (r && (r.dearrowTitle || r.originalTitle || r.domTitle)) || ids[i]) });
+    return Object.assign({}, run, { leftSec: left(run), titles: await Promise.all(recs.map((r, i) => titleOf(r, ids[i]))) });
   }
 
   // the run ends when its tab closes, or navigates to a video that isn't the one the run expects

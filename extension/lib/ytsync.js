@@ -11,12 +11,12 @@
  */
 (function (root, factory) {
   const model = (typeof require === 'function') ? require('./model.js') : root.WL.model;
+  const url = (typeof require === 'function') ? require('./url.js') : root.WL.url;
   const sources = (typeof require === 'function') ? require('./sources.js') : root.WL.sources;
-  const api = factory(model, sources);
+  const api = factory(model, sources, url);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else { root.WL = root.WL || {}; root.WL.ytsync = api; }
-})(globalThis, function (model, sources) {
-  const ID_RE = /^[A-Za-z0-9_-]{11}$/;
+})(globalThis, function (model, sources, url) {
   const DAY = 86400000;
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -109,7 +109,7 @@
       } catch (e) { /* no channel */ }
       dur = clockToSec(findClock(o.contentImage));
     } else return null;
-    if (!ID_RE.test(id || '')) return null;
+    if (!url.isValidId(id)) return null;
     let pct = findNumber(o, PCT_RE);
     if (pct != null) pct = Math.max(0, Math.min(100, Math.round(pct)));
     return { id, pct, title: title.slice(0, 300) || null, channel: channel.slice(0, 200) || null, durationSec: dur };
@@ -123,6 +123,16 @@
     for (const k of Object.keys(node)) {
       if (ITEM_KEYS.includes(k)) { const it = itemFrom(k, node[k]); if (it) out.push(it); continue; }
       collectItems(node[k], out, depth + 1);
+    }
+  }
+
+  /** Every video id mentioned under node, whatever kind of card it's on. */
+  function collectIds(node, out, depth) {
+    if (!node || typeof node !== 'object' || depth > 40) return;
+    for (const k of Object.keys(node)) {
+      const v = node[k];
+      if ((k === 'videoId' || k === 'contentId') && url.isValidId(v)) out.add(v);
+      else collectIds(v, out, depth + 1);
     }
   }
 
@@ -148,12 +158,15 @@
 
   /**
    * Parse ytInitialData of youtube.com/feed/history.
-   * Returns { items: [{ id, pct, day, dayLabel, title, channel, durationSec }] newest first, hasMore }.
+   * Returns { items: [{ id, pct, day, dayLabel, title, channel, durationSec }] newest first, hasMore,
+   *   list: [{ day, ids }] every video id under each day, Shorts and unknown kinds of card included }.
    * One entry per video per day (YouTube lists a video once per day, under its latest watch).
    */
   function parseHistory(data, now) {
     now = now || Date.now();
     const items = [];
+    const byDay = new Map();
+    let unread = false; // a heading we can't place: then the list is no proof of what's missing
     const sections = findAll(data, 'itemSectionRenderer', [], 0);
     const seen = new Set();
     const push = (it, label) => {
@@ -166,13 +179,17 @@
     // only items under a day heading: anything else on the page is not history
     for (const sec of sections) {
       const label = sectionLabel(sec);
-      if (dayFromLabel(label, now) == null) continue;
+      if (dayFromLabel(label, now) == null) { if (label) unread = true; continue; }
       const found = [];
       collectItems(sec.contents, found, 0);
       for (const it of found) push(it, label);
+      const day = dayFromLabel(label, now);
+      if (!byDay.has(day)) byDay.set(day, new Set());
+      collectIds(sec.contents, byDay.get(day), 0);
     }
+    const list = unread ? [] : [...byDay].sort((a, b) => b[0] - a[0]).map(([day, ids]) => ({ day, ids: [...ids] }));
     const hasMore = findAll(data, 'continuationItemRenderer', [], 0).length > 0;
-    return { items, hasMore };
+    return { items, hasMore, list };
   }
 
   /** Is the history page signed in? From the page's ytcfg. true / false / null (unknown). */
@@ -213,7 +230,7 @@
     }
     const pos = dur ? Math.round(dur * item.pct / 100) : null;
     const segments = r.sponsor && r.sponsor.segments;
-    const complete = dur ? (item.pct >= settings.completePct || model.isCompleteAt(pos, dur, segments, settings)) : item.pct >= settings.completePct;
+    const complete = model.isFinished({ pct: item.pct, durationSec: dur, segments }, settings);
     if (complete) {
       r.status = 'completed'; r.completedAt = now; r.completedElsewhere = true; r.archivedAt = null;
       if (pos != null && pos > (r.positionSec || 0)) r.positionSec = pos;
@@ -244,9 +261,11 @@
    * more = the list goes on past the last day. events = historical_watch events.
    * An entry for day D is false when D is fully shown and the video isn't listed on D or any later day
    * (YouTube lists a video once, under its latest watch, so an earlier real watch shows under a later day).
+   * listAt = when the list was loaded: entries logged after that are newer than the list, so not judged.
    * Returns the event ids to delete, or [] when the list can't be judged.
    */
-  function contradicted(list, more, events, now) {
+  function contradicted(list, more, events, now, listAt) {
+    const until = listAt == null ? now : Math.min(now, listAt);
     if (!list.length || list.some((s) => s.day == null)) return [];
     for (let i = 1; i < list.length; i++) if (!(list[i].day < list[i - 1].day)) return [];
     const oldest = list[list.length - 1].day;
@@ -256,7 +275,7 @@
     for (const e of events) {
       if (!e || e.type !== 'historical_watch' || !e.data || e.data.source !== sources.HISTORY.YOUTUBE_HISTORY || e.surface !== 'youtube_history') continue;
       const d = midnight(e.ts);
-      if (d < from || e.ts > now) continue;
+      if (d < from || e.ts > until) continue;
       if (byDay.has(d) && byDay.get(d).has(e.videoId)) continue;
       if (list.some((s) => s.day > d && byDay.get(s.day).has(e.videoId))) continue;
       out.push(e.id);

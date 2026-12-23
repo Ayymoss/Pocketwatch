@@ -90,6 +90,8 @@
   }
 
   function canonicalUrl(id) { return 'https://www.youtube.com/watch?v=' + id; }
+  /** YouTube's public title lookup (oEmbed). */
+  function oembedUrl(id) { return 'https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(canonicalUrl(id)); }
 
   /** URL to open a video at a position (rewound slightly by the caller). */
   function watchUrlAt(id, sec) {
@@ -110,5 +112,5 @@
     return out;
   }
 
-  return { isValidId, parseTime, isMusicUrl, parseVideoUrl, videoIdFrom, canonicalUrl, watchUrlAt, extractVideoUrls };
+  return { isValidId, parseTime, isMusicUrl, parseVideoUrl, videoIdFrom, canonicalUrl, oembedUrl, watchUrlAt, extractVideoUrls };
 });

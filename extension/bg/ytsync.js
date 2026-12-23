@@ -7,6 +7,8 @@
 (function (root) {
   const { store, log, library, db, ytsync: Y, parse, settings: S, events: EV } = root.WL;
   const SRC = root.WL.sources.HISTORY;
+  const { READING } = root.WL.sources;
+  const U = root.WL.url;
   const HISTORY_URL = 'https://www.youtube.com/feed/history?hl=en';
   const MIN_GAP_MS = { alarm: 25 * 60000, startup: 0, ui: 10 * 60000, youtube: 10 * 60000, manual: 0 };
   let running = null;
@@ -51,11 +53,11 @@
     if (st.account && account && account !== st.account && !opts.adoptAccount) return finish(trigger, { state: 'other_account', ms: Date.now() - t0 });
     const data = parse.extractInitialData(html);
     if (!data) return finish(trigger, { state: 'parse_failed', ms: Date.now() - t0 });
-    const { items, hasMore } = Y.parseHistory(data, now);
+    const { items, hasMore, list } = Y.parseHistory(data, now);
     if (!items.length) return finish(trigger, { state: 'empty', ms: Date.now() - t0, signedIn: signed });
     const gap = Y.hasGap(items, hasMore, st.lastOkAt);
     const r = await ingest(items, { source: SRC.YOUTUBE_HISTORY, surface: 'background' });
-    r.removed = await verify(listFromItems(items), hasMore, now);
+    r.removed = await verify(list, hasMore, now, now);
     const patch = { lastOkAt: now };
     if (account) patch.account = account;
     if (gap) patch.gapSince = Y.midnight(st.lastOkAt);
@@ -91,15 +93,15 @@
     const changes = [];
     let completed = 0, progressed = 0, history = 0;
     for (const it of items) {
-      if (!it || !/^[A-Za-z0-9_-]{11}$/.test(it.id)) continue;
+      if (!it || !U.isValidId(it.id)) continue;
       const pct = it.pct == null ? null : Math.max(0, Math.min(100, Math.round(+it.pct)));
-      const day = it.day != null ? it.day : (it.dayLabel ? Y.dayFromLabel(it.dayLabel, now) : null);
+      const day = it.day != null ? it.day : (it.dayLabel ? Y.dayFromLabel(it.dayLabel, it.listAt || now) : null);
       // a history reading needs its day: without one it didn't come from the history list
-      if (source !== 'thumbnail' && day == null) continue;
+      if (source !== READING.THUMBNAIL && day == null) continue;
       const item = { pct, day, durationSec: it.durationSec || null };
       let before = null, kind = null;
       if (pct != null) {
-        if (!st.backedUp && source !== 'thumbnail') { await library.backup('before_youtube_sync'); st.backedUp = true; await setState({ backedUp: true }); }
+        if (!st.backedUp && source !== READING.THUMBNAIL) { await library.backup('before_youtube_sync'); st.backedUp = true; await setState({ backedUp: true }); }
         await store.update(it.id, (cur) => {
           const out = Y.applyRemote(cur, item, cfg, now, source);
           if (!out) return null;
@@ -116,7 +118,7 @@
           await log.record({ type: 'status_changed', videoId: it.id, surface: ctx.surface || 'background', data: { from: before.status, to: rec.status, reason: 'youtube_history', source, pct } });
         }
       }
-      if (source !== 'thumbnail' && await logWatch(it, day, now, cfg)) history++;
+      if (source !== READING.THUMBNAIL && await logWatch(it, day, now, cfg)) history++;
     }
     if (changes.length) {
       // Undo covers the latest batch; batches within 10 minutes (sync + scrolling history) are combined
@@ -128,7 +130,8 @@
   }
 
   /** Log a remote watch as historical_watch (shows in Completed → history), once per video per day,
-   * and not when this browser watched it that day (that's already there as a watch here). */
+   * and not when this browser's own watch that day got as far (that's already there as a watch here).
+   * A later reading of the same day that is further on updates the entry. */
   async function logWatch(it, day, now, cfg) {
     const info = EV.info('historical_watch');
     const groupKey = S.GROUP_SETTING[info.group];
@@ -137,31 +140,42 @@
     const end = d + Y.DAY;
     await log.flush();
     const same = (t) => t >= d && t < end;
-    if ((await db.videoEventTimes(it.id, 'historical_watch')).some(same)) return false;
-    if ((await db.videoEventTimes(it.id, 'watch_start')).some(same)) return false;
+    const pct = it.pct == null ? null : it.pct;
+    const today = ((await db.eventsForVideos([it.id], ['historical_watch', 'watch_start', 'watch_summary']))[it.id] || []).filter((e) => same(e.ts));
+    const of = (type) => today.filter((e) => e.type === type);
+    const logged = of('historical_watch');
+    if (logged.length) {
+      const e = logged.find((x) => x.data && x.data.source === SRC.YOUTUBE_HISTORY);
+      const patch = {};
+      if (e && pct != null && (e.data.pct == null || pct > e.data.pct)) patch.pct = pct;
+      if (e && !e.data.durationSec && it.durationSec) patch.durationSec = it.durationSec;
+      if (Object.keys(patch).length) await db.patchEventData(e.id, patch);
+      return false;
+    }
+    const starts = of('watch_start'), sums = of('watch_summary');
+    if (starts.length) {
+      // watched here: log it only if I got further on another device after closing it here
+      const last = (l) => Math.max(...l.map((e) => e.ts));
+      if (pct == null || !sums.length || last(starts) > last(sums)) return false; // still open here, or nothing to compare
+      const reached = sums.map(root.WL.history.pctOf);
+      if (reached.includes(null) || pct <= Math.max(...reached) + 2) return false;
+    }
     await db.addEvents([{
       ts: Y.watchTs(day, now), type: 'historical_watch', schemaVersion: info.v, group: info.group,
       sessionId: null, tabId: null, surface: 'youtube_history', videoId: it.id,
-      data: { imported: false, source: SRC.YOUTUBE_HISTORY, product: 'youtube', title: it.title || null, channel: it.channel || null, channelId: null, pct: it.pct == null ? null : it.pct },
+      data: { imported: false, source: SRC.YOUTUBE_HISTORY, product: 'youtube', title: it.title || null, channel: it.channel || null, channelId: null, durationSec: it.durationSec || null, pct },
     }]);
     return true;
   }
 
-  /** [{ day, ids }] newest first from parsed items (one page of history). */
-  function listFromItems(items) {
-    const by = new Map();
-    for (const it of items) { if (it.day == null) continue; if (!by.has(it.day)) by.set(it.day, []); by.get(it.day).push(it.id); }
-    return [...by.entries()].sort((a, b) => b[0] - a[0]).map(([day, ids]) => ({ day, ids }));
-  }
-
   /** Drop synced entries that YouTube's history list contradicts (see ytsync.contradicted). */
-  async function verify(list, more, now) {
+  async function verify(list, more, now, listAt) {
     if (!list.length) return 0;
     const from = list[list.length - 1].day;
     const events = [];
     await log.flush();
     await db.eachEvent(from, now, (e) => { if (e.type === 'historical_watch') events.push(e); });
-    const ids = Y.contradicted(list, more, events, now);
+    const ids = Y.contradicted(list, more, events, now, listAt);
     if (!ids.length) return 0;
     await db.deleteEventIds(ids);
     await log.record({ type: 'youtube_sync', surface: 'background', data: { trigger: 'verify', state: 'removed', items: list.reduce((n, s) => n + s.ids.length, 0), removed: ids.length } });
@@ -169,12 +183,12 @@
   }
 
   /** The history page as shown (content script): [{ label, ids }] newest first. */
-  async function historyList(sections, more) {
+  async function historyList(sections, more, listAt) {
     const cfg = await store.getSettings();
     if (!cfg.ytHistorySync) return 0;
     const now = Date.now();
-    const list = sections.map((s) => ({ day: Y.dayFromLabel(s.label, now), ids: s.ids }));
-    return verify(list, more, now);
+    const list = sections.map((s) => ({ day: Y.dayFromLabel(s.label, listAt), ids: s.ids }));
+    return verify(list, more, now, listAt);
   }
 
   async function undo() {
@@ -204,7 +218,7 @@
     const st = await getState();
     if (!st.gapSince) return;
     const now = Date.now();
-    if (items.some((i) => { const d = Y.dayFromLabel(i.dayLabel, now); return d != null && d <= st.gapSince; })) await setState({ gapSince: null, result: Object.assign({}, st.result, { gap: false }) });
+    if (items.some((i) => { const d = Y.dayFromLabel(i.dayLabel, i.listAt || now); return d != null && d <= st.gapSince; })) await setState({ gapSince: null, result: Object.assign({}, st.result, { gap: false }) });
   }
 
   async function dismiss() { await setState({ changes: [], changesAt: 0 }); return true; }

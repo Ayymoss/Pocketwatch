@@ -8,3 +8,9 @@ Sync with other devices.
 - Videos you've watched before get a green tick on their thumbnails even if you never saved them (watched here, on another device, or in a Google Takeout import)
 - Fixed: videos you watched without saving could show up in Completed → Watch history as "Untitled"; their titles are now kept, and ones already missing are looked up
 - Fixed: videos recommended on YouTube's home page could be recorded as watched when moving to or from the watch history page; those false entries are removed automatically
+- Fixed: videos you only partly watched and never saved counted as watched; they now show a progress ring and how far you got, and saving one from its thumbnail or Watch history starts from there
+- Fixed: a paused or idle YouTube tab could move your saved place back over newer progress from another tab or device, or undo "Reset progress"
+- Fixed: a video saved by right-click or from another tab while it was playing wasn't tracked; "Mark not watched" didn't stick; switching videos could mix up their progress
+- Watching on in the miniplayer now counts
+- Undo now restores everything a change altered, and works for bulk actions too; bulk actions only touch the videos you can see
+- Series corrections are included in exports and backups; imports are checked before anything is saved

@@ -8,7 +8,7 @@
   const onHome = () => location.pathname === '/' || location.pathname === '';
 
   function card(it) {
-    const href = 'https://www.youtube.com/watch?v=' + it.id + (it.positionSec > 0 ? '&t=' + Math.floor(it.positionSec) + 's' : '');
+    const href = root.WL.url.watchUrlAt(it.id, it.positionSec);
     const a = document.createElement('a');
     a.className = 'wl-shelf-card';
     a.href = href;

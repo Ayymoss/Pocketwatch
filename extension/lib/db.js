@@ -97,6 +97,10 @@
         };
       });
     },
+    /** Replace one stored event's data fields. */
+    patchEventData(id, patch) {
+      return tx('events', 'readwrite', (s) => { const r = s.get(id); r.onsuccess = () => { const e = r.result; if (e) s.put(Object.assign({}, e, { data: Object.assign({}, e.data, patch) })); }; });
+    },
     /** Delete events by their ids. Returns how many went. */
     deleteEventIds(ids) {
       if (!ids.length) return Promise.resolve(0);

@@ -141,35 +141,14 @@
     return box;
   }
 
-  async function render(main, settings, onSaved) {
-    main.textContent = '';
-    const wrap = el('div', { class: 'settings' });
-    main.append(wrap);
-    const sections = {};
-    for (const s of SCHEMA) {
-      if (!sections[s.section]) {
-        const sec = el('section', {}, el('h2', { text: s.section }));
-        sections[s.section] = sec; wrap.append(sec);
-      }
-      const opt = el('div', { class: 'opt' });
-      const ctl = control(s, settings[s.key], async (v) => {
-        // optional permissions must be requested first thing in the click handler
-        if (s.key === 'backupToDownloads' && v && !(await browser.permissions.request({ permissions: ['downloads'] }))) { ctl.checked = false; return; }
-        if (s.key === 'intRYD' && v && !(await browser.permissions.request({ origins: ['https://returnyoutubedislikeapi.com/*'] }))) { ctl.checked = false; return; }
-        await send({ type: 'setSetting', key: s.key, value: v, surface: SURFACE }); await onSaved();
-        if (s.key === 'backupToDownloads' && v) feature('backup_downloads', 'used');
-      });
-      if (s.type === 'multi') opt.append(el('label', { text: s.label }), el('span'), ctl);
-      else opt.append(el('label', { for: 'opt-' + s.key, text: s.label }), ctl);
-      if (s.help) opt.append(el('div', { class: 'help', text: s.help }));
-      sections[s.section].append(opt);
-    }
+  /** Below the integration options: site access, history sync status and the availability check. */
+  function integrationTools(section, settings) {
     // Return YouTube Dislike's site access can be missing after an update (or revoked in about:addons)
     if (settings.intRYD) browser.permissions.contains({ origins: ['https://returnyoutubedislikeapi.com/*'] }).then((ok) => {
       if (ok) return;
       const b = el('button', { class: 'btn small', text: 'Allow access to returnyoutubedislikeapi.com' });
       b.addEventListener('click', async () => { if (await browser.permissions.request({ origins: ['https://returnyoutubedislikeapi.com/*'] })) b.replaceWith(el('p', { class: 'small', text: 'Access granted. Votes arrive over the next day.' })); });
-      sections['Integrations'].append(el('p', { class: 'small warn', text: 'Return YouTube Dislike is on, but Firefox has not granted access to its site yet.' }), b);
+      section.append(el('p', { class: 'small warn', text: 'Return YouTube Dislike is on, but Firefox has not granted access to its site yet.' }), b);
     });
     // YouTube history sync: status and Sync now
     const ysOut = el('span', { class: 'small' });
@@ -190,7 +169,7 @@
       await send({ type: 'ytSync', trigger: 'manual' });
       ysBtn.disabled = false; ysOut.textContent = ysText(await send({ type: 'ytSyncStatus' }));
     });
-    sections['Integrations'].append(el('div', { class: 'row' }, ysBtn, ysOut));
+    section.append(el('div', { class: 'row' }, ysBtn, ysOut));
     const avBtn = el('button', { class: 'btn small', text: 'Check availability now' });
     avBtn.addEventListener('click', async () => {
       feature('availability_check', 'used', { manual: true });
@@ -200,11 +179,11 @@
       avBtn.textContent = r ? `Checked ${r.checked}: ${r.unavailable} unavailable, ${r.changed} changed` : 'A check is already running';
     });
     feature('availability_check', 'exposed');
-    sections['Integrations'].append(el('div', { class: 'row' }, avBtn), el('p', { class: 'small', text: 'Videos checked in the last 7 days are skipped.' }));
-    sections['Playback'].append(el('p', { class: 'small', text: 'Keyboard shortcut for Add & close tab: Alt+Shift+W by default. Change it in Firefox: about:addons → ⚙ → Manage Extension Shortcuts.' }));
+    section.append(el('div', { class: 'row' }, avBtn), el('p', { class: 'small', text: 'Videos checked in the last 7 days are skipped.' }));
+  }
 
-    // ---------- data safety ----------
-    const data = sections['Data'] || el('section', {}, el('h2', { text: 'Data' }));
+  /** Export, import, Takeout and backups. */
+  async function dataSection(data) {
     const dataOpts = [...data.querySelectorAll('.opt')]; dataOpts.forEach((o) => o.remove()); // schema options go under Backups below
     const exp = el('button', { class: 'btn', text: 'Export library (JSON)' });
     exp.addEventListener('click', async () => {
@@ -269,9 +248,10 @@
       nowBtn.textContent = n != null ? `Saved ${n} videos to Downloads/Pocketwatch` : 'Not saved';
     });
     data.append(el('div', { class: 'row' }, nowBtn));
-    wrap.append(data);
+  }
 
-    // ---------- logging ----------
+  /** Log size, deleting, exporting and the recent-events viewer. `again` redraws the page. */
+  async function logSection(again) {
     const logSec = el('section', {}, el('h2', { text: 'Behaviour log' }));
     const stats = await send({ type: 'logStats' });
     const mb = (n) => n == null ? '?' : (n / 1048576).toFixed(1) + ' MB';
@@ -282,7 +262,7 @@
     delAll.addEventListener('click', async () => {
       if (!confirm('Delete the whole behaviour log? This cannot be undone. (The library itself is not affected.)')) return;
       feature('log_delete', 'used', { all: true });
-      await send({ type: 'deleteLogs' }); render(main, settings, onSaved);
+      await send({ type: 'deleteLogs' }); again();
     });
     const days = el('input', { type: 'number', min: 1, value: '90', style: 'width:80px' });
     const delOld = el('button', { class: 'btn', text: 'Delete older than (days)' });
@@ -291,7 +271,7 @@
       if (!confirm(`Delete log events older than ${d} days? This cannot be undone.`)) return;
       feature('log_delete', 'used', { days: d });
       const n = await send({ type: 'deleteLogs', beforeTs: Date.now() - d * 86400000 });
-      toast(`Deleted ${n} events.`); render(main, settings, onSaved);
+      toast(`Deleted ${n} events.`); again();
     });
     logSec.append(el('div', { class: 'row' }, delAll, delOld, days));
     logSec.append(exportSection());
@@ -314,7 +294,38 @@
     const details = el('details', {}, el('summary', { text: 'Recent events (what is being recorded)' }), el('div', { class: 'row' }, typeSel, refresh), table);
     details.addEventListener('toggle', () => { if (details.open) { feature('log_viewer', 'used'); loadEvents(); } });
     logSec.append(details);
-    wrap.append(logSec);
+    return logSec;
+  }
+
+  async function render(main, settings, onSaved) {
+    main.textContent = '';
+    const wrap = el('div', { class: 'settings' });
+    main.append(wrap);
+    const sections = {};
+    for (const s of SCHEMA) {
+      if (!sections[s.section]) {
+        const sec = el('section', {}, el('h2', { text: s.section }));
+        sections[s.section] = sec; wrap.append(sec);
+      }
+      const opt = el('div', { class: 'opt' });
+      const ctl = control(s, settings[s.key], async (v) => {
+        // optional permissions must be requested first thing in the click handler
+        if (s.key === 'backupToDownloads' && v && !(await browser.permissions.request({ permissions: ['downloads'] }))) { ctl.checked = false; return; }
+        if (s.key === 'intRYD' && v && !(await browser.permissions.request({ origins: ['https://returnyoutubedislikeapi.com/*'] }))) { ctl.checked = false; return; }
+        await send({ type: 'setSetting', key: s.key, value: v, surface: SURFACE }); await onSaved();
+        if (s.key === 'backupToDownloads' && v) feature('backup_downloads', 'used');
+      });
+      if (s.type === 'multi') opt.append(el('label', { text: s.label }), el('span'), ctl);
+      else opt.append(el('label', { for: 'opt-' + s.key, text: s.label }), ctl);
+      if (s.help) opt.append(el('div', { class: 'help', text: s.help }));
+      sections[s.section].append(opt);
+    }
+    integrationTools(sections['Integrations'], settings);
+    sections['Playback'].append(el('p', { class: 'small', text: 'Keyboard shortcut for Add & close tab: Alt+Shift+W by default. Change it in Firefox: about:addons → ⚙ → Manage Extension Shortcuts.' }));
+
+    await dataSection(sections['Data']);
+    wrap.append(sections['Data']);
+    wrap.append(await logSection(() => render(main, settings, onSaved)));
 
     wrap.append(el('section', {}, el('h2', { text: 'Credits' }),
       el('p', { class: 'small' }, 'Segment data from ', el('a', { href: 'https://sponsor.ajay.app', target: '_blank', rel: 'noreferrer', text: 'SponsorBlock' }),

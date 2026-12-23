@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pocketwatch",
-  "version": "2026.12.20.3",
+  "version": "2026.12.23.1",
   "description": "Turn your pile of open YouTube tabs into a Watch Library. Pick something by the time you have, resume where you left off, and keep series in order.",
   "browser_specific_settings": {
     "gecko": {
@@ -14,7 +14,7 @@
   "background": {
     "scripts": [
       "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/model.js", "lib/session.js", "lib/parse.js",
-      "lib/events.js", "lib/features.js", "lib/settings.js", "lib/db.js", "lib/takeout.js", "lib/sources.js", "lib/ytsync.js", "lib/history.js", "lib/watched.js",
+      "lib/events.js", "lib/features.js", "lib/settings.js", "lib/db.js", "lib/takeout.js", "lib/sources.js", "lib/ytsync.js", "lib/history.js", "lib/watched.js", "lib/series.js",
       "bg/store.js", "bg/log.js", "bg/meta.js", "bg/library.js", "bg/gather.js", "bg/takeout-import.js", "bg/tabs.js", "bg/evening.js", "bg/ytsync.js", "bg/main.js"
     ]
   },
@@ -30,8 +30,8 @@
     {
       "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
       "js": [
-        "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/session.js", "lib/parse.js", "lib/settings.js", "lib/sources.js",
-        "content/selectors.js", "content/core.js", "content/thumbs.js", "content/watch.js", "content/observe.js", "content/shelf.js"
+        "lib/url.js", "lib/format.js", "lib/sponsor.js", "lib/model.js", "lib/session.js", "lib/playhead.js", "lib/parse.js", "lib/settings.js", "lib/sources.js",
+        "content/selectors.js", "content/core.js", "content/scan.js", "content/thumbs.js", "content/history-sync.js", "content/watch.js", "content/observe.js", "content/shelf.js"
       ],
       "css": ["content/content.css"],
       "run_at": "document_idle"

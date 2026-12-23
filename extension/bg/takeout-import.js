@@ -65,8 +65,9 @@
         });
         if (created) playlistAdded++; else playlistExisting++;
         await store.update(it.id, (cur) => {
-          if (!cur || (cur.tags || []).includes(pl.name)) return null;
-          return Object.assign({}, cur, { tags: [...(cur.tags || []), pl.name] });
+          if (!cur) return null;
+          const tags = model.normaliseTags([...(cur.tags || []), pl.name]);
+          return tags.length === (cur.tags || []).length ? null : Object.assign({}, cur, { tags });
         });
       }
     }

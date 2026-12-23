@@ -33,7 +33,7 @@ test('fromEvents picks the latest qualifying watch; none → null', () => {
     ev('watch_summary', 30, { reason: 'navigate', playedSec: 3, furthestSec: 10, durationSec: 600 }),
     ev('watch_summary', 20, { reason: 'ended', playedSec: 600, furthestSec: 600, durationSec: 600 }),
   ];
-  assert.deepEqual(W.fromEvents(list, cfg), { ts: 20, source: WATCHED.HERE, pct: 100 });
+  assert.deepEqual(W.fromEvents(list, cfg), { ts: 20, source: WATCHED.HERE, pct: 100, partial: false });
   assert.equal(W.fromEvents([list[1]], cfg), null);
   assert.equal(W.fromEvents([], cfg), null);
 });
@@ -45,4 +45,20 @@ test('sources: every Takeout format and the sync map to a WATCHED value, and eve
   for (const v of [HISTORY.TAKEOUT_HTML, HISTORY.TAKEOUT_JSON, HISTORY.TAKEOUT]) {
     assert.equal(W.fromEvent(ev('historical_watch', 1, { imported: true, source: v, product: 'youtube' }), cfg).source, WATCHED.TAKEOUT);
   }
+});
+
+test('partly watched is not watched: furthest reading decides, against completePct', () => {
+  const H = 3600e3, noon = new Date(2026, 11, 23, 12).getTime();
+  const yt = (ts, pct) => ev('historical_watch', ts, { source: HISTORY.YOUTUBE_HISTORY, pct });
+  const at = (list, c) => { const r = W.fromEvents(list, c || cfg); return [r.partial, r.pct]; };
+  assert.deepEqual(at([yt(noon, 53)]), [true, 53]);
+  assert.deepEqual(at([yt(noon, 90)]), [false, 90]);
+  assert.deepEqual(at([yt(noon, 53)], S.withDefaults({ completePct: 50 })), [false, 53]);
+  assert.deepEqual(at([yt(noon - 48 * H, 100), yt(noon, 20)]), [false, 100]); // finished before, rewatching
+  // not known how far: counts as watched, unless the same day has a reading
+  assert.deepEqual(at([yt(noon, null)]), [false, null]);
+  const takeout = (ts) => ev('historical_watch', ts, { source: HISTORY.TAKEOUT_HTML, product: 'youtube' });
+  assert.deepEqual(at([takeout(noon - H), yt(noon, 53)]), [true, 53]);
+  assert.deepEqual(at([takeout(noon - 72 * H), yt(noon, 53)]), [false, 53]);
+  assert.deepEqual(at([yt(noon, 53), ev('status_changed', noon, { to: 'completed' })]), [false, 100]);
 });

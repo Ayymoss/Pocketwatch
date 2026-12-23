@@ -71,10 +71,10 @@
 
   async function setStatus(id, action, source, surface) {
     const settings = await store.getSettings();
-    let from = null, archivedAt = null;
+    let from = null, archivedAt = null, before = null;
     const rec = await store.update(id, (cur) => {
       if (!cur) return null;
-      from = cur.status; archivedAt = cur.archivedAt;
+      from = cur.status; archivedAt = cur.archivedAt; before = model.undoState(cur);
       return model.manual(cur, action, settings);
     });
     // re-opening something just archived is friction (spec: feature usage)
@@ -84,16 +84,31 @@
     if (rec && (from !== rec.status || action === 'reset')) {
       await log.record({ type: 'status_changed', videoId: id, surface, data: { from, to: rec.status, reason: 'manual_' + action, source } });
     }
-    return rec;
+    return { record: rec, before };
   }
 
-  /** Replace a video's tags (already normalised by the page). */
+  /** Undo status changes: items = [{ id, before }], `before` as returned by the change. */
+  async function undoStatus(items, surface) {
+    let n = 0;
+    for (const it of items) {
+      if (!it || !U.isValidId(it.id) || !it.before) continue;
+      let from = null;
+      const rec = await store.update(it.id, (cur) => { if (!cur) return null; from = cur.status; return model.applyUndo(cur, it.before); });
+      if (!rec) continue;
+      n++;
+      if (from !== rec.status) await log.record({ type: 'status_changed', videoId: it.id, surface, data: { from, to: rec.status, reason: 'undo', source: 'undo' } });
+    }
+    return { undone: n };
+  }
+
+  /** Replace a video's tags. */
   async function setTags(id, tags, surface, via) {
     let before = [];
+    tags = model.normaliseTags(tags);
     const rec = await store.update(id, (cur) => {
       if (!cur) return null;
       before = cur.tags || [];
-      return Object.assign({}, cur, { tags: tags.slice(0, 30), updatedAt: Date.now(), touchedAt: Date.now() });
+      return Object.assign({}, cur, { tags, updatedAt: Date.now(), touchedAt: Date.now() });
     });
     const added = tags.filter((t) => !before.includes(t)), removed = before.filter((t) => !tags.includes(t));
     if (rec && (added.length || removed.length)) await log.record({ type: 'video_tagged', videoId: id, surface, data: { added, removed, count: tags.length, via: via || 'details' } });
@@ -120,35 +135,39 @@
     ids = ids.filter((id) => U.isValidId(id));
     if (action === 'delete' && ids.length) await backup('before_bulk_delete');
     let n = 0;
+    const undo = [];
     for (const id of ids) {
       if (action === 'delete') { if (await store.remove(id)) { n++; await log.record({ type: 'video_removed', videoId: id, surface: opts.surface, data: { source: 'bulk' } }); } }
       else if (action === 'tag' || action === 'untag') {
         const cur = await store.get(id); if (!cur) continue;
         const t = new Set(cur.tags || []);
-        for (const x of opts.tags || []) action === 'tag' ? t.add(x) : t.delete(x);
+        for (const x of model.normaliseTags(opts.tags)) action === 'tag' ? t.add(x) : t.delete(x);
         await setTags(id, [...t], opts.surface, 'bulk'); n++;
       } else if (['complete', 'archive', 'restore', 'uncomplete', 'reset'].includes(action)) {
-        if (await setStatus(id, action, 'bulk', opts.surface)) n++;
+        const r = await setStatus(id, action, 'bulk', opts.surface);
+        if (r.record) { n++; undo.push({ id, before: r.before }); }
       }
     }
     await log.record({ type: 'bulk_action', surface: opts.surface, data: { action, selected: ids.length, changed: n, tags: opts.tags ? opts.tags.length : 0, ms: Date.now() - t0 } });
-    return { changed: n };
+    return { changed: n, undo };
   }
 
   /** Progress report from a watch page. Returns { record, transition }. */
   async function progress(id, p, tabId) {
     const settings = await store.getSettings();
-    let transition = null;
+    let transition = null, before = null;
     const rec = await store.update(id, (cur) => {
       if (!cur) return null;
       const out = model.applyProgress(cur, p, settings);
       transition = out.transition;
+      // Undo of an automatic completion keeps the place I'd reached
+      if (transition) before = model.undoState(Object.assign({}, out.record, { status: transition.from, completedAt: cur.completedAt, archivedAt: cur.archivedAt }));
       return out.record;
     });
     if (transition) {
       await log.record({ type: 'status_changed', videoId: id, tabId, surface: 'watch', data: Object.assign({ source: 'progress' }, transition) });
     }
-    return { record: rec, transition };
+    return { record: rec, transition, before };
   }
 
   /** Automatic archiving (spec 8): queued / in-progress videos untouched past their cutoff. Startup + daily. */
@@ -198,7 +217,7 @@
     const settings = await store.getSettings();
     const rec = await store.get(id);
     let start = opts.startSec;
-    if (start == null && rec && rec.status !== 'completed') start = Math.max(0, (rec.positionSec || 0) - settings.resumeRewindSec);
+    if (start == null) start = model.resumeAt(rec, settings);
     const target = U.watchUrlAt(id, start || 0);
     let tab = null;
     const { playerTabId } = await browser.storage.session.get('playerTabId');
@@ -234,5 +253,5 @@
     return { tabId: tab.id, reused };
   }
 
-  root.WL.library = { add, remove, restore, setStatus, setTags, setNote, bulk, progress, autoArchive, backup, restoreBackup, open };
+  root.WL.library = { add, remove, restore, setStatus, undoStatus, setTags, setNote, bulk, progress, autoArchive, backup, restoreBackup, open };
 })(globalThis);

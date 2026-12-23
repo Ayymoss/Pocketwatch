@@ -1,9 +1,10 @@
 /* Library browsing filters: search, channel, length bucket, tag, date added. Pure. */
 (function (root, factory) {
-  const api = factory();
+  const model = (typeof require === 'function') ? require('./model.js') : root.WL.model;
+  const api = factory(model);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else { root.WL = root.WL || {}; root.WL.filter = api; }
-})(globalThis, function () {
+})(globalThis, function (model) {
   // by full length (durationSec); minutes
   const LENGTHS = {
     lt10: { label: 'Under 10 min', min: 0, max: 10 },
@@ -65,12 +66,8 @@
     return Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b)).map((t) => ({ tag: t, count: n[t] }));
   }
 
-  /** Normalise user-typed tags: "a, b ,,c" -> ['a','b','c'] (trimmed, lower-case, unique, max 40 chars each). */
-  function parseTags(text) {
-    const out = [];
-    for (const t of String(text || '').split(',')) { const x = t.trim().toLowerCase().slice(0, 40); if (x && !out.includes(x)) out.push(x); }
-    return out;
-  }
+  /** User-typed tags: "a, b ,,c" -> ['a','b','c'], as stored (model.normaliseTags). */
+  function parseTags(text) { return model.normaliseTags(String(text || '').split(',')); }
 
   return { LENGTHS, ADDED, matches, isActive, describe, allTags, parseTags, haystack };
 });

@@ -21,6 +21,8 @@
 .wl-tb:not([data-state="none"]) { opacity: .85; }
 .wl-tb[data-state="queued"], .wl-tb[data-state="in_progress"] { background: rgba(32, 92, 220, .9); }
 .wl-tb[data-state="completed"], .wl-tb[data-state="watched"] { background: rgba(40, 140, 80, .9); }
+/* partly watched, not in the library: the progress ring on neutral, not library blue or finished green */
+.wl-tb[data-state="partial"] { background: rgba(20, 20, 20, .85); }
 .wl-tb[data-state="archived"] { background: rgba(110, 110, 110, .9); }
 .wl-tb:hover { transform: scale(1.1); background: #000; }
 .wl-tb[hidden] { display: none; }
@@ -51,9 +53,10 @@
   background: #222; color: #fff; font: 14px/1.3 Roboto, Arial, sans-serif;
   box-shadow: 0 4px 18px rgba(0,0,0,.35);
   transform: translateY(140%); opacity: 0; pointer-events: none;
-  transition: transform .18s ease, opacity .18s ease;
+  visibility: hidden; /* so a hidden Undo can't be reached with the keyboard */
+  transition: transform .18s ease, opacity .18s ease, visibility .18s;
 }
-.wl-toast.wl-show { transform: none; opacity: 1; pointer-events: auto; }
+.wl-toast.wl-show { transform: none; opacity: 1; pointer-events: auto; visibility: visible; }
 .wl-toast button { border: 0; background: none; color: #8ab4f8; font: 600 14px Roboto, Arial, sans-serif; cursor: pointer; padding: 0; }
 
 /* watch page button, next to Like/Share */

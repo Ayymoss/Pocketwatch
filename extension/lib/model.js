@@ -1,11 +1,12 @@
 /* Library record model: the full data model, status transitions, completion rules, merge. Pure. */
 (function (root, factory) {
   const sponsor = (typeof require === 'function') ? require('./sponsor.js') : root.WL.sponsor;
-  const api = factory(sponsor);
+  const url = (typeof require === 'function') ? require('./url.js') : root.WL.url;
+  const api = factory(sponsor, url);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else { root.WL = root.WL || {}; root.WL.model = api; }
-})(globalThis, function (sponsor) {
-  const SCHEMA_VERSION = 1;
+})(globalThis, function (sponsor, url) {
+  const SCHEMA_VERSION = 2;
   const STATUS = { QUEUED: 'queued', IN_PROGRESS: 'in_progress', COMPLETED: 'completed', ARCHIVED: 'archived' };
   /** For merging: higher means "more advanced". Archived ranks with queued. */
   const RANK = { queued: 0, archived: 0, in_progress: 1, completed: 2 };
@@ -16,7 +17,7 @@
     now = now || Date.now();
     return {
       id,
-      url: 'https://www.youtube.com/watch?v=' + id,
+      url: url.canonicalUrl(id),
       channel: null, channelId: null, channelUrl: null,
       durationSec: null, uploadDate: null,
       originalTitle: null,      // creator's title: player response or oEmbed only, never the DOM
@@ -79,6 +80,43 @@
   }
 
   /**
+   * "Have I finished it?" The one rule, for any reading of a video:
+   *  - a position measured by the player (positionSec with durationSec): isCompleteAt
+   *  - a percentage, which is all YouTube's own history gives: completePct is enough, whatever the length
+   * An unknown reading is not finished.
+   */
+  function isFinished(reading, settings) {
+    const { positionSec, pct, durationSec, segments } = reading;
+    if (positionSec != null && durationSec) return isCompleteAt(positionSec, durationSec, segments, settings);
+    if (pct == null) return false;
+    const done = settings && settings.completePct != null ? settings.completePct : 90;
+    return pct >= done || isCompleteAt(Math.round((durationSec || 0) * pct / 100), durationSec, segments, settings);
+  }
+
+  /** Can be watched now: waiting or started, and still on YouTube. */
+  function isWatchable(rec) {
+    return (rec.status === STATUS.QUEUED || rec.status === STATUS.IN_PROGRESS) && !(rec.availability && rec.availability.state === 'unavailable');
+  }
+
+  /** Where to start playing: a little before the saved position; from the top once finished. */
+  function resumeAt(rec, settings) {
+    if (!rec || rec.status === STATUS.COMPLETED) return 0;
+    const rewind = settings && settings.resumeRewindSec != null ? settings.resumeRewindSec : 5;
+    return Math.max(0, (rec.positionSec || 0) - rewind);
+  }
+
+  /** Tags as stored: trimmed, lower-case, no commas (the separator when typing), unique, at most 40 characters and 30 tags. */
+  function normaliseTags(tags) {
+    const out = [];
+    for (const t of Array.isArray(tags) ? tags : []) {
+      if (typeof t !== 'string' && typeof t !== 'number') continue;
+      const x = String(t).replace(/,/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 40).trim();
+      if (x && !out.includes(x)) out.push(x);
+    }
+    return out.slice(0, 30);
+  }
+
+  /**
    * Per-chapter progress (spec 11.1), from the watched ranges. Time inside SponsorBlock segments I skip counts
    * as covered; a chapter that is mostly such segments is `skippable` and never blocks completion.
    */
@@ -116,7 +154,7 @@
   }
 
   /**
-   * Apply a progress report. p = { positionSec, watchedDelta, durationSec, ended, ranges, authoritative, noAutoComplete }.
+   * Apply a progress report. p = { positionSec, basePositionSec, watchedDelta, durationSec, ended, ranges, authoritative, noAutoComplete, live }.
    * Returns { record, transition } where transition is null or { from, to, reason }.
    */
   function applyProgress(rec, p, settings, now) {
@@ -130,7 +168,10 @@
       // Never move the bookmark backwards unless this watch session has earned it: it resumed from the
       // saved spot, or I seeked or chose where to watch from. Otherwise a stray visit (opening the
       // video fresh on YouTube, a gathered tab closing at an older spot) would wipe my place.
-      if (p.authoritative || pos >= (r.positionSec || 0)) r.positionSec = pos;
+      // And only from the bookmark it knew about (basePositionSec): if another tab, a sync or a reset
+      // has moved it since, that is newer than this session's claim.
+      const current = p.basePositionSec == null || Math.round(p.basePositionSec) === (r.positionSec || 0);
+      if ((p.authoritative && current) || pos >= (r.positionSec || 0)) r.positionSec = pos;
     }
     if (p.watchedDelta > 0) r.watchedSec = Math.round((r.watchedSec || 0) + p.watchedDelta);
     if (p.ranges) for (const iv of p.ranges) r.watchedRanges = addRange(r.watchedRanges, iv[0], iv[1]);
@@ -141,10 +182,10 @@
     if (from !== STATUS.COMPLETED) {
       // noAutoComplete: the user just undid an automatic completion in this watch session
       if (p.ended && !p.noAutoComplete) { r.status = STATUS.COMPLETED; reason = 'ended'; }
-      else if (!p.noAutoComplete && isCompleteAt(r.positionSec, r.durationSec, segments, settings)) {
+      else if (!p.noAutoComplete && !p.live && isCompleteAt(r.positionSec, r.durationSec, segments, settings)) {
         r.status = STATUS.COMPLETED;
         reason = r.positionSec >= completionThreshold(r.durationSec, settings) ? 'threshold' : 'only_outro_left';
-      } else if (!p.noAutoComplete && allChaptersWatched(r, settings.sbCategories)) {
+      } else if (!p.noAutoComplete && !p.live && allChaptersWatched(r, settings.sbCategories)) {
         r.status = STATUS.COMPLETED; reason = 'all_chapters';
       } else {
         const next = statusFromProgress(r, settings);
@@ -190,10 +231,82 @@
     else if (action === 'archive') { r.status = STATUS.ARCHIVED; r.archivedAt = now; }
     else if (action === 'restore' || action === 'uncomplete') {
       r.status = STATUS.QUEUED; r.archivedAt = null; r.completedAt = null;
-      // "not watched": forget which chapters were seen, or completion-by-chapters would come straight back
-      if (action === 'uncomplete') r.watchedRanges = [];
+      // "not watched": forget which chapters were seen, and a position at the end, or it would be
+      // completed again by the first second of watching
+      if (action === 'uncomplete') {
+        r.watchedRanges = []; r.completedElsewhere = false;
+        if (isFinished({ positionSec: r.positionSec, durationSec: r.durationSec, segments: r.sponsor && r.sponsor.segments }, settings)) r.positionSec = 0;
+      }
       r.status = statusFromProgress(r, settings);
     } else throw new Error('unknown action ' + action);
+    return r;
+  }
+
+  /** What a status change can alter: kept so Undo puts back exactly what was there. */
+  const UNDO_FIELDS = ['status', 'positionSec', 'watchedRanges', 'completedAt', 'completedElsewhere', 'archivedAt'];
+  function undoState(rec) {
+    return Object.fromEntries(UNDO_FIELDS.map((k) => [k, rec[k] === undefined ? null : rec[k]]));
+  }
+  function applyUndo(rec, before, now) {
+    now = now || Date.now();
+    const r = Object.assign({}, rec, { updatedAt: now, touchedAt: now });
+    const clean = sanitiseRecord(Object.assign({}, before, { id: rec.id })); // it came back in a message: check the types
+    for (const k of UNDO_FIELDS) if (before && k in before) r[k] = clean[k] === undefined ? null : clean[k];
+    return r;
+  }
+
+  // ---------- records from outside (imports, backups) ----------
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const NUMBERS = ['durationSec', 'seriesIndex', 'addedAt', 'lastWatchedAt', 'completedAt', 'archivedAt', 'touchedAt', 'positionSec', 'lastPositionSec', 'watchedSec', 'updatedAt'];
+  const STRINGS = ['channel', 'channelId', 'uploadDate', 'originalTitle', 'dearrowTitle', 'domTitle', 'seriesId', 'note'];
+  /** Copy of o keeping only the listed fields that have the right type. */
+  function typed(o, spec) {
+    const out = {};
+    if (!isObj(o)) return out;
+    for (const type of ['number', 'string', 'boolean']) for (const k of spec[type] || []) if (typeof o[k] === type && (type !== 'number' || isFinite(o[k]))) out[k] = o[k];
+    return out;
+  }
+  function cleanChapters(list) {
+    return (Array.isArray(list) ? list : []).filter((c) => isObj(c) && isFinite(c.startSec) && c.startSec != null).map((c) => ({ title: String(c.title || ''), startSec: Number(c.startSec) }));
+  }
+  const strings = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
+
+  /**
+   * A record from a file, made safe to store: every field has the type the rest of the code expects, the url
+   * is rebuilt from the id, and anything malformed falls back to its default. null when there is no id.
+   */
+  function sanitiseRecord(raw) {
+    if (!isObj(raw) || !url.isValidId(raw.id)) return null;
+    const r = newRecord(raw.id, typeof raw.addedAt === 'number' && isFinite(raw.addedAt) ? raw.addedAt : undefined);
+    Object.assign(r, typed(raw, { number: NUMBERS, string: STRINGS, boolean: ['completedElsewhere'] }));
+    for (const k of ['positionSec', 'watchedSec']) r[k] = Math.max(0, r[k]);
+    if (typeof raw.channelUrl === 'string' && /^https?:\/\/(www\.)?youtube\.com\//.test(raw.channelUrl)) r.channelUrl = raw.channelUrl;
+    if (Object.values(STATUS).includes(raw.status)) r.status = raw.status;
+    r.tags = normaliseTags(raw.tags);
+    r.chapters = cleanChapters(raw.chapters);
+    r.watchedRanges = sponsor.mergeIntervals((Array.isArray(raw.watchedRanges) ? raw.watchedRanges : []).filter((x) => Array.isArray(x) && x.length === 2 && x.every((n) => typeof n === 'number' && isFinite(n))));
+    r.availability = Object.assign({}, r.availability, typed(raw.availability, { string: ['reason', 'detail', 'note'], number: ['since', 'checkedAt'] }),
+      { state: isObj(raw.availability) && raw.availability.state === 'unavailable' ? 'unavailable' : 'available' });
+    r.meta = Object.assign({}, r.meta, typed(raw.meta, { number: ['fetchedAt', 'attempts', 'sweptAt'], string: ['source'] }));
+    if (isObj(raw.snapshot)) {
+      const s = raw.snapshot;
+      r.snapshot = Object.assign({ originalTitle: null, dearrowTitle: null, channel: null, description: null, uploadDate: null },
+        typed(s, { string: ['originalTitle', 'dearrowTitle', 'domTitle', 'channel', 'channelId', 'description', 'uploadDate'], number: ['viewCount', 'capturedAt', 'thumbBytes'], boolean: ['hasThumb'] }),
+        { tags: strings(s.tags), chapters: cleanChapters(s.chapters) });
+    }
+    if (isObj(raw.sponsor)) {
+      const seg = (Array.isArray(raw.sponsor.segments) ? raw.sponsor.segments : []).filter((s) => isObj(s) && typeof s.category === 'string' && typeof s.start === 'number' && typeof s.end === 'number' && s.end > s.start);
+      r.sponsor = Object.assign({ fetchedAt: 0, effectiveDurationSec: null }, typed(raw.sponsor, { number: ['fetchedAt', 'effectiveDurationSec'] }), { segments: seg, categories: strings(raw.sponsor.categories) });
+    }
+    if (isObj(raw.ryd)) r.ryd = Object.assign({ likes: null, dislikes: null, ratio: null, fetchedAt: null }, typed(raw.ryd, { number: ['likes', 'dislikes', 'ratio', 'fetchedAt'] }));
+    if (isObj(raw.addedContext)) {
+      r.addedContext = typed(raw.addedContext, {
+        string: ['surface', 'source', 'fromVideoId', 'fromVideoTitle', 'query', 'referrer', 'playlist', 'series', 'bookmarkFolder', 'tabUrl'],
+        number: ['urlStartSec', 'livePositionSec', 'playlistAddedTs'], boolean: ['gathered', 'searched', 'fromHistory'],
+      });
+    }
+    if (isObj(raw.watchedElsewhere)) r.watchedElsewhere = typed(raw.watchedElsewhere, { number: ['count', 'firstTs', 'lastTs', 'importedAt'] });
+    if (isObj(raw.remote)) r.remote = typed(raw.remote, { number: ['pct', 'day', 'at'], string: ['source'] });
     return r;
   }
 
@@ -250,6 +363,11 @@
       for (const id of Object.keys(data.records)) data.records[id] = Object.assign(newRecord(id, data.records[id].addedAt), data.records[id]);
       return data;
     },
+    // 1 -> 2: tags always stored the way they are typed and matched (Takeout playlist names weren't)
+    1: (data) => {
+      for (const id of Object.keys(data.records)) data.records[id] = Object.assign({}, data.records[id], { tags: normaliseTags(data.records[id].tags) });
+      return data;
+    },
   };
 
   function migrate(data, fromVersion) {
@@ -265,6 +383,6 @@
 
   return {
     SCHEMA_VERSION, STATUS, RANK, newRecord, applyMeta, displayTitle, startedThreshold, completionThreshold,
-    isCompleteAt, statusFromProgress, applyProgress, manual, lastActivity, archiveDue, fadingInDays, chapterProgress, allChaptersWatched, mergeRecords, remaining, progressPct, indexEntry, migrate,
+    isCompleteAt, isFinished, isWatchable, resumeAt, normaliseTags, undoState, applyUndo, sanitiseRecord, statusFromProgress, applyProgress, manual, lastActivity, archiveDue, fadingInDays, chapterProgress, allChaptersWatched, mergeRecords, remaining, progressPct, indexEntry, migrate,
   };
 });

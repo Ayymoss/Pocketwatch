@@ -1,6 +1,7 @@
 /* Background entry: message router, context menu, keyboard command, alarms, startup. */
 (function (root) {
   const { store, log, library, gather, meta, db, url: U } = root.WL;
+  const { READING } = root.WL.sources;
   const NAV_INTENT_MS = 2 * 60 * 1000;
   const navIntents = new Map(); // videoId -> { surface, button, ts, fromVideoId }
 
@@ -155,11 +156,16 @@
     return null;
   }
 
+  /** When a page says its history list was loaded; now, if it doesn't say or can't be right. */
+  const pageTime = (t) => (typeof t === 'number' && t > 0 && t <= Date.now() ? t : Date.now());
+
   // ---------- messages ----------
   const handlers = {
     async add(m, sender) {
       const tabId = sender.tab && sender.tab.id;
-      const res = await library.add({ id: m.id, positionSec: m.positionSec, source: m.source, surface: m.surface, context: m.context, page: m.page, pageMeta: m.pageMeta, tabId });
+      let positionSec = m.positionSec;
+      if (!positionSec && (m.source === 'thumb_button' || m.source === 'history')) positionSec = await partialPosition(m).catch((e) => { log.error('partial_position', e); return 0; });
+      const res = await library.add({ id: m.id, positionSec, source: m.source, surface: m.surface, context: m.context, page: m.page, pageMeta: m.pageMeta, tabId });
       if (m.closeTab && tabId != null) {
         await log.flush();
         setTimeout(() => browser.tabs.remove(tabId).catch(() => {}), 50);
@@ -169,6 +175,7 @@
     async remove(m) { return library.remove(m.id, m.source, m.surface); },
     async restore(m) { return library.restore(m.record, m.source, m.surface); },
     async status(m) { return library.setStatus(m.id, m.action, m.source, m.surface); },
+    async undoStatus(m) { return library.undoStatus(Array.isArray(m.items) ? m.items.slice(0, 5000) : [], m.surface); },
     async setTags(m) { return library.setTags(m.id, Array.isArray(m.tags) ? m.tags.map(String) : [], m.surface); },
     async eveningStart(m) { return root.WL.eveningRun.start(m); },
     async eveningStop(m) { return root.WL.eveningRun.stop(m.reason || 'user', m.surface); },
@@ -180,7 +187,7 @@
       const ids = (Array.isArray(m.ids) ? m.ids : []).filter((id) => U.isValidId(id)).slice(0, 20);
       return Promise.all(ids.map(async (id) => {
         try {
-          const res = await meta.timedFetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
+          const res = await meta.timedFetch(U.oembedUrl(id));
           if (!res.ok) return { id, title: null, gone: res.status === 404 || res.status === 400 || res.status === 401 };
           const j = await res.json();
           return { id, title: j.title || null, channel: j.author_name || null };
@@ -192,41 +199,22 @@
       const s = await store.getSettings();
       if (!s.homeShelf) return [];
       const M = root.WL.model;
-      const all = Object.values(await store.all()).filter((r) => !(r.availability && r.availability.state === 'unavailable'));
+      const all = (await store.all()).filter(M.isWatchable);
       const cont = all.filter((r) => r.status === 'in_progress').sort((a, b) => (b.lastWatchedAt || 0) - (a.lastWatchedAt || 0)).slice(0, 4);
       const queued = all.filter((r) => r.status === 'queued');
       const picks = [];
       while (picks.length < Math.min(2, queued.length)) picks.push(queued.splice(Math.floor(Math.random() * queued.length), 1)[0]);
       return cont.map((r) => ['continue', r]).concat(picks.map((r) => ['pick', r])).map(([why, r]) => ({
-        id: r.id, why, title: (s.showDeArrowTitle && r.dearrowTitle) || r.originalTitle || r.domTitle || r.id, channel: r.channel || null,
-        pct: M.progressPct(r), leftSec: M.remaining(r, s.sbCategories), positionSec: r.status === 'in_progress' ? Math.max(0, (r.positionSec || 0) - s.resumeRewindSec) : 0,
+        id: r.id, why, title: M.displayTitle(r, s.showDeArrowTitle), channel: r.channel || null,
+        pct: M.progressPct(r), leftSec: M.remaining(r, s.sbCategories), positionSec: r.status === 'in_progress' ? M.resumeAt(r, s) : 0,
       }));
     },
-    async seriesState() { const { seriesOverrides } = await browser.storage.local.get('seriesOverrides'); return seriesOverrides || {}; },
-    /** Series corrections (spec 11.6), remembered: confirm | reject | remove (split one off) | order | make (merge a selection). */
+    async seriesState() { return store.getSeriesOverrides(); },
+    /** Series corrections (spec 11.6), remembered: confirm | reject | remove (split one off) | order | add | make (merge a selection). */
     async seriesEdit(m) {
-      const { seriesOverrides } = await browser.storage.local.get('seriesOverrides');
-      const o = Object.assign({ rejected: [], removed: {}, accepted: [], order: {}, manual: {}, extra: {} }, seriesOverrides || {});
-      const unpin = (id) => { for (const k in o.extra) o.extra[k] = o.extra[k].filter((x) => x !== id); for (const k in o.manual) o.manual[k].ids = o.manual[k].ids.filter((x) => x !== id); };
       const key = String(m.key || '');
-      if (m.op === 'confirm' && key && !o.accepted.includes(key)) o.accepted.push(key);
-      else if (m.op === 'reject' && key) { if (!o.rejected.includes(key)) o.rejected.push(key); o.accepted = o.accepted.filter((k) => k !== key); delete o.manual[key]; }
-      else if (m.op === 'remove' && m.id) { o.removed[m.id] = true; unpin(m.id); }
-      else if (m.op === 'add' && key && m.id) {
-        // dragged into a series (or added as a missing part): it belongs there from now on
-        unpin(m.id); delete o.removed[m.id];
-        if (o.manual[key]) o.manual[key].ids.push(String(m.id));
-        else { if (!o.extra[key]) o.extra[key] = []; o.extra[key].push(String(m.id)); }
-        if (Array.isArray(m.ids)) o.order[key] = m.ids.map(String).slice(0, 500);
-      }
-      else if (m.op === 'order' && key && Array.isArray(m.ids)) o.order[key] = m.ids.map(String).slice(0, 500);
-      else if (m.op === 'make' && Array.isArray(m.ids) && m.ids.length >= 2) {
-        const k = 'manual|' + Date.now().toString(36);
-        for (const id of m.ids) delete o.removed[id];
-        for (const k2 in o.manual) o.manual[k2].ids = o.manual[k2].ids.filter((x) => !m.ids.includes(x));
-        o.manual[k] = { title: String(m.title || 'Series').slice(0, 200), ids: m.ids.map(String) };
-      } else return { ok: false };
-      await browser.storage.local.set({ seriesOverrides: o });
+      const saved = await store.updateSeriesOverrides((o) => root.WL.series.editOverrides(o, Object.assign({}, m, { key, newKey: 'manual|' + Date.now().toString(36) })));
+      if (!saved) return { ok: false };
       await log.record({ type: 'series_edited', surface: m.surface, data: { op: m.op, n: m.op === 'add' ? 1 : Array.isArray(m.ids) ? m.ids.length : 1, manual: m.op === 'make' || key.startsWith('manual|'), via: m.via || null } });
       return { ok: true };
     },
@@ -335,15 +323,15 @@
         label: typeof (s && s.label) === 'string' ? s.label.slice(0, 40) : '',
         ids: (Array.isArray(s && s.ids) ? s.ids : []).filter((id) => U.isValidId(id)).slice(0, 2000),
       }));
-      return root.WL.ytsyncBg.historyList(sections, !!m.more);
+      return root.WL.ytsyncBg.historyList(sections, !!m.more, pageTime(m.listAt));
     },
     ytItems(m) {
-      const source = m.source === 'history_page' ? 'history_page' : 'thumbnail';
+      const source = m.source === READING.HISTORY_PAGE ? READING.HISTORY_PAGE : READING.THUMBNAIL;
       const items = (Array.isArray(m.items) ? m.items : []).filter((x) => x && U.isValidId(x.id)).slice(0, 300)
-        .map((x) => ({ id: x.id, pct: typeof x.pct === 'number' ? x.pct : null, dayLabel: source === 'history_page' && typeof x.dayLabel === 'string' ? x.dayLabel.slice(0, 40) : null,
+        .map((x) => ({ id: x.id, pct: typeof x.pct === 'number' ? x.pct : null, dayLabel: source === READING.HISTORY_PAGE && typeof x.dayLabel === 'string' ? x.dayLabel.slice(0, 40) : null, listAt: pageTime(x.listAt),
           title: typeof x.title === 'string' ? x.title.slice(0, 300) : null, channel: typeof x.channel === 'string' ? x.channel.slice(0, 200) : null, durationSec: +x.durationSec > 0 ? Math.round(+x.durationSec) : null }));
       return root.WL.ytsyncBg.ingest(items, { source, surface: m.surface || 'other' }).then(async (r) => {
-        if (source === 'history_page') await root.WL.ytsyncBg.historyScrolled(items);
+        if (source === READING.HISTORY_PAGE) await root.WL.ytsyncBg.historyScrolled(items);
         return r;
       });
     },
@@ -353,11 +341,12 @@
       if (!data || !Array.isArray(data.records)) throw new Error('Not a Pocketwatch export (no records)');
       if ((data.schemaVersion || 0) > root.WL.model.SCHEMA_VERSION) throw new Error('Export is from a newer version of Pocketwatch');
       await library.backup('before_import');
-      const migrated = root.WL.model.migrate({ records: Object.fromEntries(data.records.filter((r) => r && U.isValidId(r.id)).map((r) => [r.id, r])) }, data.schemaVersion || 0);
+      const records = store.readRecords(data);
       let added = 0, merged = 0;
-      for (const r of Object.values(migrated.records)) {
+      for (const r of Object.values(records)) {
         await store.update(r.id, (cur) => { if (cur) merged++; else added++; return root.WL.model.mergeRecords(cur, r); });
       }
+      if (data.seriesOverrides) await store.updateSeriesOverrides((mine) => root.WL.series.mergeOverrides(mine, data.seriesOverrides));
       await store.rebuildIndex();
       await log.record({ type: 'import_done', surface: m.surface, data: { kind: 'json', added, merged, skipped: data.records.length - added - merged } });
       meta.sweep().catch(() => {});
@@ -377,6 +366,17 @@
       await db.clearEvents(); return true;
     },
   };
+
+  /** Saving a video I'd only partly watched: start from where I got to, not from 0. */
+  async function partialPosition(m) {
+    if (!U.isValidId(m.id)) return 0;
+    await log.flush();
+    const events = (await db.eventsForVideos([m.id], root.WL.watched.TYPES))[m.id] || [];
+    const w = root.WL.watched.fromEvents(events, await store.getSettings());
+    if (!w || !w.partial) return 0;
+    const dur = (m.page && m.page.domDurationSec) || Math.max(0, ...events.map((e) => (e.data && e.data.durationSec) || 0));
+    return Math.round(dur * w.pct / 100);
+  }
 
   root.WL.handlers = handlers; // used by tests and other background modules
   browser.runtime.onMessage.addListener((m, sender) => {

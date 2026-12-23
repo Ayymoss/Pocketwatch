@@ -2,7 +2,7 @@
  * oEmbed as fallback, snapshot thumbnail, SponsorBlock segments and DeArrow titles.
  * Rate-limited, persisted in storage (survives event-page suspension), never blocks saving. */
 (function (root) {
-  const { parse, model, sponsor, store, log, db } = root.WL;
+  const { parse, model, sponsor, store, log, db, url: U } = root.WL;
   const GAP_MS = 2500;           // between YouTube fetches
   const MAX_ATTEMPTS = 5;
   let running = false;
@@ -95,7 +95,7 @@
     const t0 = Date.now();
     let meta = null, source = null, status = 0, chapters = [];
     try {
-      const res = await timedFetch('https://www.youtube.com/watch?v=' + id + '&hl=en', { credentials: 'include' });
+      const res = await timedFetch(U.canonicalUrl(id) + '&hl=en', { credentials: 'include' });
       status = res.status;
       if (handleRateLimit(res)) throw new Error('rate limited');
       if (res.ok) {
@@ -110,7 +110,7 @@
     }
     if (!meta || !meta.originalTitle) {
       try {
-        const res = await timedFetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
+        const res = await timedFetch(U.oembedUrl(id));
         status = status || res.status;
         if (res.ok) {
           meta = Object.assign({}, meta || {}, parse.oembedToMeta(await res.json()));
@@ -120,7 +120,10 @@
         }
       } catch (e) { /* ignore */ }
     }
-    const ok = !!(meta && (meta.originalTitle || (meta.availability && meta.availability.state === 'unavailable')));
+    // oEmbed only knows the title and channel: use those now, but the job isn't done until the watch page has
+    // answered (length, chapters, description), or the video is known to be gone
+    const gone = !!(meta && meta.availability && meta.availability.state === 'unavailable');
+    const ok = gone || !!(meta && meta.originalTitle && source.startsWith('watch_page'));
     await log.record({ type: 'metadata_fetch', videoId: id, data: { ok, source, status, ms: Date.now() - t0 } });
     if (!meta) return false;
     if (chapters.length) meta.chapters = chapters;
@@ -131,7 +134,7 @@
       if (m.availability && m.availability.state === 'unavailable' && cur.availability.state !== 'unavailable') m.availability.since = Date.now();
       if (m.availability) m.availability.checkedAt = Date.now();
       let r = model.applyMeta(cur, m);
-      r.meta = Object.assign({}, cur.meta, { fetchedAt: Date.now(), source });
+      r.meta = Object.assign({}, cur.meta, ok ? { fetchedAt: Date.now(), source } : { source });
       // duration may only be known now: re-check whether the saved position means "started"
       if (r.status === 'queued' && r.positionSec) r.status = model.statusFromProgress(r, settings);
       // complete the snapshot with what only the page has
@@ -259,11 +262,11 @@
         if (Date.now() < backoffUntil) break;
         let av;
         try {
-          const res = await timedFetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + r.id));
+          const res = await timedFetch(U.oembedUrl(r.id));
           if (handleRateLimit(res)) break;
           av = parse.availabilityFromOembed(res.status);
           if (av === null) {
-            const page = await timedFetch('https://www.youtube.com/watch?v=' + r.id + '&hl=en', { credentials: 'include' });
+            const page = await timedFetch(U.canonicalUrl(r.id) + '&hl=en', { credentials: 'include' });
             if (handleRateLimit(page)) break;
             const pr = page.ok ? parse.extractPlayerResponse(await page.text()) : null;
             // no verdict from the page (consent wall, layout change, network): retry next run, never guess "deleted"
@@ -321,7 +324,8 @@
     const now = Date.now();
     let n = 0;
     for (const r of Object.values(all)) {
-      if (queued.has(r.id) || (r.meta && r.meta.fetchedAt)) continue;
+      // (records from before this was understood can say fetched with only oEmbed's answer)
+      if (queued.has(r.id) || (r.meta && r.meta.fetchedAt && r.meta.source !== 'oembed')) continue;
       if (r.originalTitle && r.durationSec) continue; // page metadata at add time was complete
       if (r.availability && r.availability.state === 'unavailable') continue;
       if (r.meta && r.meta.sweptAt && now - r.meta.sweptAt < 6 * 3600000) continue;

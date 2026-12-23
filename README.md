@@ -11,7 +11,8 @@ items listed under "Not built" below.
 - the add-to-library icon on every thumbnail, a watch-page button (**Add**, **Add & close tab**, Alt+Shift+W),
   right-click **Add to Watch Library** from any site, and **Gather YouTube tabs** (asks before closing anything)
 - a green tick on thumbnails of videos you've watched before but never saved (anything listed in Completed →
-  Watch history: watched here, in your YouTube history, or a Google Takeout import); hover for when, click to add
+  Watch history: watched here, in your YouTube history, or a Google Takeout import); hover for when, click to add.
+  Partly watched ones get a progress ring instead (finished = the completion percentage in Settings)
 - progress tracking and resume, the "Resume from…?" prompt and automatic completion (with Undo).
   SponsorBlock's automatic skips are not counted as your seeks.
 - **chapters**: per-chapter progress, a clickable chapter strip in details, and "chapters ■■□□" in thumbnail
@@ -26,7 +27,8 @@ items listed under "Not built" below.
   the library says so: open your YouTube history and scroll, and Pocketwatch reads it as you go. Takeout is only
   for older history.
 - **Completed is one timeline**: what you finished here, plus your YouTube watch history (synced, or from
-  Takeout) and this browser. Chips switch between Everything, Finished in library and Watch history. YouTube Music
+  Takeout) and this browser. Chips switch between Everything, Finished in library and Watch history; videos
+  you only partly watched are listed under Watch history, with how far you got. YouTube Music
   plays are never imported, and music.youtube.com tabs are not gathered.
 - **Automatic archiving**: queued videos untouched for 180 days and in-progress ones untouched for 365 days
   move to Archive (both in Settings → Archiving). A "fading to archive in N days" hint shows two weeks
@@ -133,9 +135,9 @@ generic fallbacks last. When something stops appearing:
 
 | folder | what |
 |---|---|
-| `extension/lib/` | pure modules: URL parsing, the record model, SponsorBlock maths, the watch-session tracker, page-data parsing, catalogues, IndexedDB |
+| `extension/lib/` | pure modules: URL parsing, the record model, SponsorBlock maths, the watch-session tracker and playhead (what to save, and when), list and series logic, page-data parsing, catalogues, IndexedDB |
 | `extension/bg/` | background (event page): storage, log ingest, metadata queue, library operations, Gather, message router |
-| `extension/content/` | YouTube page scripts: selectors, thumbnail icons, the watch-page button and tracking |
+| `extension/content/` | YouTube page scripts: selectors, the thumbnail scan, icons, history sync, the watch-page button and tracking |
 | `extension/ui/` | popup, library page (also the sidebar) and settings |
 
 ## Credits

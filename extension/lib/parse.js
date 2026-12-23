@@ -69,6 +69,7 @@
       tags: Array.isArray(vd.keywords) ? vd.keywords.slice(0, 50) : [],
       viewCount: vd.viewCount != null ? Number(vd.viewCount) : null,
       isLive: !!vd.isLiveContent,
+      isLiveNow: !!(vd.isLive || (mf.liveBroadcastDetails && mf.liveBroadcastDetails.isLiveNow)),
       category: mf.category || null,
       availability: availabilityFrom(pr.playabilityStatus),
       chapters: parseDescriptionChapters(desc),

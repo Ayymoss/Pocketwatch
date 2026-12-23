@@ -34,5 +34,7 @@
     [WATCHED.TAKEOUT]: ' (Google Takeout)',
     [WATCHED.LIBRARY]: ' (marked complete before)',
   });
-  return { HISTORY, WATCHED, WATCHED_FROM_HISTORY, WATCHED_LABEL };
+  /** Where the page script read a "how far" from (message ytItems): the history list, or a red bar on any thumbnail. */
+  const READING = Object.freeze({ HISTORY_PAGE: 'history_page', THUMBNAIL: 'thumbnail' });
+  return { READING, HISTORY, WATCHED, WATCHED_FROM_HISTORY, WATCHED_LABEL };
 });

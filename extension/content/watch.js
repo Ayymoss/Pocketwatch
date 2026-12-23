@@ -1,6 +1,6 @@
 /* Watch page: library button (Add / Add & close), progress tracking, resume prompt, watch-session log. */
 (function (root) {
-  const { url: U, format, sponsor, session: SESS, parse } = root.WL;
+  const { url: U, format, sponsor, session: SESS, parse, model, playhead: PH } = root.WL;
   const { first } = root.WLSel;
   const C = root.WLC;
 
@@ -25,37 +25,47 @@
   function adShowing() { return !!first(document, 'adShowing'); }
   function isPlaying() { return video && !video.paused && !video.ended && video.readyState > 2; }
   function visible() { return document.visibilityState === 'visible'; }
-  /** Is the <video> still showing session s's video? (Guards against SPA navigation races.) */
-  function sameVideo(s) {
-    if (!s || !video || U.videoIdFrom(location.href) !== s.id) return false;
-    return !s.dur || !isFinite(video.duration) || Math.abs(video.duration - s.dur) < 3;
+  /** The video the player itself says it has, or null. */
+  function playerId() {
+    try {
+      const mp = first(document, 'player');
+      const w = mp && mp.wrappedJSObject;
+      const d = w && w.getVideoData && w.getVideoData();
+      return d && U.isValidId(d.video_id) ? String(d.video_id) : null;
+    } catch (e) { return null; }
   }
+  /** The video being watched: the watch page's, or the miniplayer's while I browse. */
+  function currentId() {
+    if (C.surface() === 'watch') return U.videoIdFrom(location.href);
+    return first(document, 'miniplayer') ? playerId() : null;
+  }
+  /** One reading of the player, for lib/playhead.js. */
+  function reading() {
+    return { pageId: currentId(), playerId: playerId(), durationSec: video.duration, positionSec: video.currentTime, playing: isPlaying(), seeking: video.seeking, ad: adShowing() };
+  }
+  const owns = (s) => !!(s && video) && s.head.owns(reading());
 
   // ---------- sessions ----------
   async function startSession(id) {
     const s = {
-      id, startedAt: Date.now(), tracker: SESS.createTracker({ startPos: video ? video.currentTime : 0 }),
-      record: null, segments: [], settings: C.getSettings(), origin: null, tracked: false,
-      lastPos: video ? video.currentTime : 0, seekFrom: null, lastSaveAt: Date.now(), wasAd: false, adChangedAt: 0,
-      noAutoComplete: false, resumeChecked: false, ended: false, started: false, infoLoaded: false,
-      authoritative: false, // may this session move the saved position backwards? (see model.applyProgress)
+      id, startedAt: Date.now(), tracker: SESS.createTracker(), head: PH.create(id),
+      record: null, segments: [], settings: C.getSettings(), origin: null, pageMeta: null,
+      seekFrom: null, lastSaveAt: Date.now(), wasAd: false, adChangedAt: 0,
+      noAutoComplete: false, resumeChecked: false, infoLoaded: false,
     };
     cur = s;
+    learn(s);
     let info = null;
     try { info = await C.send({ type: 'watchInfo', id }); } catch (e) { C.reportError('watchInfo', e); }
     if (cur !== s) return;
     if (info) {
-      s.record = info.record; s.segments = info.segments || []; s.settings = info.settings || s.settings; s.origin = info.origin;
+      setRecord(s, info.record); s.segments = info.segments || []; s.settings = info.settings || s.settings; s.origin = info.origin;
       if (info.segmentsPending) setTimeout(() => {
         if (cur !== s) return;
         C.send({ type: 'watchInfo', id }).then((i2) => { if (cur === s && i2 && i2.segments) s.segments = i2.segments; }).catch(() => {});
       }, 5000);
     }
     s.infoLoaded = true;
-    // No real bookmark yet: nothing to protect. Otherwise authority is earned in onTick once playback
-    // actually reaches the saved spot (opening from the library seeks there a moment after load).
-    if (s.record && (s.record.positionSec || 0) < 30) s.authoritative = true;
-    s.tracked = !!s.record || !!s.settings.trackAll;
     let origin = s.origin;
     if (!origin) {
       let ref = null;
@@ -74,6 +84,19 @@
       urlStartSec: (U.parseVideoUrl(location.href) || {}).startSec || 0,
     }, { videoId: id });
     renderButton();
+    adoptIfSaved(); // saved in the moment between asking and hearing back
+  }
+
+  function setRecord(s, rec) { s.removed = !!s.record && !rec; s.record = rec || null; s.head.adopt(s.record); }
+  /** Saved from somewhere else while I watch (right-click, another tab, the library): track it from here on. */
+  async function adoptIfSaved() {
+    const s = cur;
+    if (!s || !s.infoLoaded || s.record || s.adopting || !C.stateOf(s.id)) return;
+    s.adopting = true;
+    try {
+      const rec = await C.send({ type: 'get', id: s.id });
+      if (cur === s && rec && !s.record) { setRecord(s, rec); saveProgress(s); }
+    } finally { s.adopting = false; }
   }
 
   async function endSession(reason, nextVideoId) {
@@ -81,20 +104,20 @@
     if (!s) return;
     cur = null;
     lastEndReason = reason;
-    if (video && !s.wasAd && sameVideo(s)) s.tracker.sample(Date.now(), video.currentTime, sampleState());
+    clearTimeout(s.seekTimer);
+    if (video && !s.wasAd && owns(s)) { s.head.observe(reading()); s.tracker.sample(Date.now(), video.currentTime, sampleState()); }
     const sum = s.tracker.summary();
-    C.logEvent('watch_end', { reason, nextVideoId: nextVideoId || null, positionSec: video ? Math.round(video.currentTime) : null, durationMs: Date.now() - s.startedAt }, { videoId: s.id });
+    C.logEvent('watch_end', { reason, nextVideoId: nextVideoId || null, positionSec: s.head.positionSec != null ? Math.round(s.head.positionSec) : null, durationMs: Date.now() - s.startedAt }, { videoId: s.id });
     // what it was, from page data (never the DOM: DeArrow rewrites titles there), for the History view
-    const pm = (sameVideo(s) && playerResponse(s.id)) || s.pageMeta || {};
+    const pm = s.pageMeta || playerResponse(s.id) || {};
+    const dur = s.head.durationSec;
     C.logEvent('watch_summary', Object.assign({ reason, inLibrary: !!s.record, source: s.origin && s.origin.source,
-      title: pm.originalTitle || null, channel: pm.channel || null, channelId: pm.channelId || null, durationSec: pm.durationSec || (s.dur ? Math.round(s.dur) : null), rate: video ? video.playbackRate : null }, sum), { videoId: s.id });
-    if (s.tracked && s.record) await saveProgress(s, { final: true });
-    else if (!s.record && s.settings.trackAll && reason !== 'add_close') {
-      const dur = video && isFinite(video.duration) ? video.duration : null;
-      const thr = Math.max(s.settings.startedMinSec || 60, (dur || 0) * 0.02);
-      const done = dur && sum.furthestSec >= Math.max(dur * (s.settings.completePct / 100), dur - s.settings.completeTailSec);
-      if (sum.playedSec > thr && !done) {
-        C.send({ type: 'add', id: s.id, positionSec: sum.furthestSec, source: 'auto_track', surface: 'watch', pageMeta: playerResponse(s.id) }).catch(() => {});
+      title: pm.originalTitle || null, channel: pm.channel || null, channelId: pm.channelId || null, durationSec: pm.durationSec || (dur ? Math.round(dur) : null), rate: video ? video.playbackRate : null }, sum), { videoId: s.id });
+    if (s.record) await saveProgress(s, { final: true });
+    else if (s.settings.trackAll && !s.removed && reason !== 'add_close') { // (never bring back what I just removed)
+      const done = model.isFinished({ positionSec: sum.furthestSec, durationSec: dur, segments: s.segments }, s.settings);
+      if (sum.playedSec > model.startedThreshold(dur, s.settings) && !done) {
+        C.send({ type: 'add', id: s.id, positionSec: sum.furthestSec, source: 'auto_track', surface: 'watch', pageMeta: s.pageMeta }).catch(() => {});
       }
     }
     C.flush(true);
@@ -106,35 +129,36 @@
 
   async function saveProgress(s, opts) {
     opts = opts || {};
-    if (!s.tracked || !video || (adShowing() && !opts.final)) return;
-    const live = !opts.final && sameVideo(s);
-    const pos = live ? video.currentTime : s.lastPos;
-    if (!isFinite(pos)) return;
+    if (!s.record || !video || (adShowing() && !opts.final)) return; // not in the library: nothing to save to (yet)
+    if (!opts.final) s.head.observe(reading());
+    const at = s.head.report({ ended: opts.ended });
+    if (!at) return; // nothing has moved since the last save
     const d = s.tracker.take();
     s.lastSaveAt = Date.now();
-    const msg = {
-      type: 'progress', id: s.id, positionSec: pos, watchedDelta: d.playedSec, ranges: d.ranges,
-      durationSec: live && isFinite(video.duration) ? Math.round(video.duration) : (s.dur ? Math.round(s.dur) : null), ended: !!opts.ended, noAutoComplete: s.noAutoComplete,
-      authoritative: s.authoritative,
-    };
-    if (!s.record) {
-      // trackAll and not yet in the library: only save once it is added
-      return;
-    }
     try {
-      const res = await C.send(msg);
-      if (res && res.record) s.record = res.record;
+      const res = await C.send(Object.assign({ type: 'progress', id: s.id, watchedDelta: d.playedSec, ranges: d.ranges, ended: !!opts.ended, noAutoComplete: s.noAutoComplete }, at));
+      if (!res || !res.record) { setRecord(s, null); return; } // removed from the library meanwhile
+      s.record = res.record;
+      s.head.stored(s.record, at);
       if (res && res.transition && res.transition.to === 'completed' && !opts.final) {
         C.feature('completion_toast_undo', 'exposed');
         C.toast('Marked complete', { featureId: 'completion_toast_undo', undo: async () => {
           C.feature('completion_toast_undo', 'used');
           s.noAutoComplete = true;
-          await C.send({ type: 'status', id: s.id, action: 'uncomplete', source: 'undo_auto_complete', surface: 'watch' });
+          await C.undoStatus(s.id, res.before, 'watch');
         } });
       }
     } catch (e) {
+      s.head.failed();
       C.logEvent('progress_save_failed', { message: String(e && e.message || e).slice(0, 200) }, { videoId: s.id });
     }
+  }
+
+  /** Keep the page's data about the video while it's there: by endSession YouTube has often moved on to the next one. */
+  function learn(s) {
+    if (s.pageMeta) return;
+    const m = playerResponse(s.id);
+    if (m && m.originalTitle) { s.pageMeta = m; s.head.describe(m); }
   }
 
   // ---------- player events ----------
@@ -144,15 +168,12 @@
     const ad = adShowing();
     if (ad !== s.wasAd) {
       s.wasAd = ad; s.adChangedAt = Date.now();
-      if (ad) C.logEvent('ad_shown', { positionSec: Math.round(s.lastPos) }, { videoId: s.id });
+      if (ad) C.logEvent('ad_shown', { positionSec: Math.round(s.head.positionSec || 0) }, { videoId: s.id });
     }
-    if (!sameVideo(s)) return;
-    if (!ad && isFinite(video.duration) && video.duration > 0) s.dur = video.duration;
-    // keep the title while the page still has it: by endSession YouTube has often moved on to the next video
-    if (!s.pageMeta || !s.pageMeta.originalTitle) { const m = playerResponse(s.id); if (m && m.originalTitle) s.pageMeta = m; }
+    learn(s);
+    if (!s.head.observe(reading()) && !ad) return;
+    if (!s.placed && !ad && s.head.positionSec != null) { s.placed = true; s.tracker.sample(Date.now(), s.head.positionSec, sampleState()); s.tracker.reposition(s.head.positionSec); }
     s.tracker.sample(Date.now(), video.currentTime, sampleState());
-    if (!ad && !video.seeking) s.lastPos = video.currentTime;
-    if (!s.authoritative && s.record && !ad && !video.seeking && isPlaying() && Math.abs(video.currentTime - (s.record.positionSec || 0)) < 30) s.authoritative = true;
     const every = (s.settings.saveIntervalSec || 15) * 1000;
     if (isPlaying() && !ad && Date.now() - s.lastSaveAt >= every) saveProgress(s);
     if (!s.resumeChecked && s.infoLoaded && isPlaying() && !ad) maybeResumePrompt(s);
@@ -160,19 +181,18 @@
 
   function finishSeek(s) {
     clearTimeout(s.seekTimer);
-    if (s.seekFrom == null || cur !== s) { s.seekFrom = null; return; }
+    if (s.seekFrom == null || cur !== s || !owns(s)) { s.seekFrom = null; return; }
     const from = s.seekFrom, to = s.seekTo;
     s.seekFrom = null;
     if (!isFinite(to) || Math.abs(to - from) < 1.5) return;
     // YouTube applying a &t= start (or its own resume) right after load is not my seek
     const urlStart = (U.parseVideoUrl(location.href) || {}).startSec || 0;
     if (from < 3 && Date.now() - s.startedAt < 20000 && (Math.abs(to - urlStart) < 3 || s.tracker.summary().playedSec < 3)) {
-      s.lastPos = to; s.tracker.reposition(to); if (to > 10) s.ytRepositioned = true; return;
+      s.head.moved(to); s.tracker.reposition(to); if (to > 10) s.ytRepositioned = true; return;
     }
     const seg = sponsor.classifySeek(from, to, s.segments, 1);
-    if (!seg) s.authoritative = true; // I chose where to watch from
+    if (seg) s.head.moved(to); else s.head.choose(to); // I chose where to watch from
     s.tracker.seek(from, to, !!seg);
-    s.lastPos = to;
     if (seg) C.logEvent('seek_auto_skip', { from: Math.round(from), to: Math.round(to), category: seg.category }, { videoId: s.id });
     else C.logEvent('seek', { from: Math.round(from), to: Math.round(to), delta: Math.round(to - from) }, { videoId: s.id });
     if (!seg) saveProgress(s);
@@ -182,7 +202,7 @@
     if (video === v) return;
     video = v;
     const on = (t, fn) => v.addEventListener(t, C.guard('video_' + t, fn));
-    on('timeupdate', () => { if (cur && !adShowing() && !v.seeking && sameVideo(cur)) cur.lastPos = v.currentTime; });
+    on('timeupdate', () => { if (cur) cur.head.observe(reading()); });
     on('play', () => { if (cur && !adShowing()) C.logEvent('play', { positionSec: Math.round(v.currentTime) }, { videoId: cur.id }); });
     on('pause', () => {
       if (!cur || adShowing() || v.ended) return;
@@ -193,10 +213,10 @@
     // coalescing scrubs, and finalised on 'seeked' or after 1.2 s if 'seeked' never arrives.
     on('seeking', () => {
       const s = cur;
-      if (!s || adShowing() || Date.now() - s.adChangedAt < 1500) return;
+      if (!owns(s) || adShowing() || Date.now() - s.adChangedAt < 1500) return;
       if (s.seekFrom == null) {
-        s.seekFrom = s.lastPos;
-        s.tracker.sample(Date.now(), s.lastPos, sampleState());
+        s.seekFrom = s.head.positionSec || 0;
+        s.tracker.sample(Date.now(), s.seekFrom, sampleState());
       }
       s.seekTo = v.currentTime;
       clearTimeout(s.seekTimer);
@@ -205,7 +225,7 @@
     on('seeked', () => { if (cur && cur.seekFrom != null) { cur.seekTo = v.currentTime; finishSeek(cur); } });
     on('ratechange', () => { if (cur) C.logEvent('rate_change', { rate: v.playbackRate }, { videoId: cur.id }); });
     on('ended', () => {
-      if (!cur || adShowing()) return;
+      if (!owns(cur) || adShowing()) return;
       cur.tracker.sample(Date.now(), v.currentTime, sampleState());
       saveProgress(cur, { ended: true });
       eveningEnded(cur.id);
@@ -238,7 +258,7 @@
     box.append(line, title, row);
     const draw = () => { line.textContent = `Next (${r.next.position} of ${r.next.n}) in ${n} s`; };
     draw();
-    (document.querySelector('#movie_player') || document.documentElement).appendChild(box);
+    (first(document, 'player') || document.documentElement).appendChild(box);
     const advance = (via) => { stopCountdown(); C.send({ type: 'eveningAdvance', from: id, via }).catch(() => {}); };
     go.addEventListener('click', () => { C.feature('evening_countdown', 'used', { via: 'now' }); advance('now'); });
     cancel.addEventListener('click', () => { C.feature('evening_stop', 'used', { via: 'countdown' }); stopCountdown(); C.send({ type: 'eveningStop', reason: 'countdown_cancel', surface: 'watch' }).catch(() => {}); C.toast('Evening run stopped.'); });
@@ -247,8 +267,9 @@
     go.focus();
   }
   // leaving the video (SPA navigation), replaying or seeking drops a countdown that no longer applies
+  // (an ad after the video, or another <video> on the page, is neither)
   document.addEventListener('yt-navigate-start', () => { stopCountdown(); clearResumePrompt(); });
-  for (const ev of ['seeking', 'play']) document.addEventListener(ev, (e) => { if (countdown && e.target && e.target.tagName === 'VIDEO') stopCountdown(); }, true);
+  for (const ev of ['seeking', 'play']) document.addEventListener(ev, (e) => { if (countdown && e.target === video && !adShowing()) stopCountdown(); }, true);
 
   document.addEventListener('visibilitychange', C.guard('visibility', () => {
     if (!cur) return;
@@ -259,6 +280,7 @@
     if (cur) C.logEvent('fullscreen_change', { fullscreen: !!document.fullscreenElement }, { videoId: cur.id });
   }));
   window.addEventListener('pagehide', () => { endSession('closed'); });
+  window.addEventListener('pageshow', C.guard('pageshow', (e) => { if (e.persisted) onNavigate(); })); // back from the back/forward cache
 
   // ---------- resume prompt ----------
   function maybeResumePrompt(s) {
@@ -270,7 +292,7 @@
     if ((U.parseVideoUrl(location.href) || {}).startSec) return;
     setTimeout(C.guard('resume_prompt', () => {
       if (cur !== s || !video) return;
-      if (Math.abs(video.currentTime - r.positionSec) < 15) { s.authoritative = true; return; } // already there
+      if (Math.abs(video.currentTime - r.positionSec) < 15) { s.head.choose(); return; } // already there
       if (s.ytRepositioned) return; // YouTube resumed it somewhere else itself; the bookmark stays
       showResumePrompt(s, r.positionSec);
     }), 1500);
@@ -280,7 +302,7 @@
     clearResumePrompt();
     const player = first(document, 'player');
     if (!player) return;
-    const target = Math.max(0, pos - (s.settings.resumeRewindSec || 5));
+    const target = model.resumeAt({ positionSec: pos }, s.settings);
     const box = document.createElement('div');
     box.className = 'wl-resume';
     const label = document.createElement('span');
@@ -295,7 +317,7 @@
     const close = (outcome) => {
       if (done) return; done = true; clearTimeout(timer); box.remove();
       if (resumeCleanup === cleanup) resumeCleanup = null;
-      if (outcome !== 'ignored') s.authoritative = true; // I chose: resume, or watch from here
+      if (outcome !== 'ignored') s.head.choose(); // I chose: resume, or watch from here
       if (outcome === 'accepted') C.feature('resume_prompt', 'used', { outcome });
       else C.logEvent('friction', { kind: outcome === 'declined' ? 'resume_declined' : 'resume_ignored', featureId: 'resume_prompt' }, { videoId: s.id });
     };
@@ -368,22 +390,21 @@
       return fn();
     }];
     if (st.status !== 'completed') items.push(wrapItem('Mark complete', 'item_complete', async () => {
-      await C.send({ type: 'status', id, action: 'complete', source: 'watch_menu', surface: 'watch' });
+      const res = await C.send({ type: 'status', id, action: 'complete', source: 'watch_menu', surface: 'watch' });
       if (cur && cur.id === id) cur.noAutoComplete = false;
-      C.toast('Marked complete', { featureId: 'item_complete', undo: () => C.send({ type: 'status', id, action: 'uncomplete', source: 'undo', surface: 'watch' }) });
+      C.toast('Marked complete', { featureId: 'item_complete', undo: () => C.undoStatus(id, res.before, 'watch') });
     }));
     items.push(wrapItem('Reset progress', 'item_reset', async () => {
-      const before = await C.send({ type: 'get', id });
-      await C.send({ type: 'status', id, action: 'reset', source: 'watch_menu', surface: 'watch' });
-      C.toast('Progress reset', { featureId: 'item_reset', undo: () => C.send({ type: 'restore', record: before, source: 'undo_reset', surface: 'watch' }) });
+      const res = await C.send({ type: 'status', id, action: 'reset', source: 'watch_menu', surface: 'watch' });
+      C.toast('Progress reset', { featureId: 'item_reset', undo: () => C.undoStatus(id, res.before, 'watch') });
     }));
     items.push(wrapItem('Open in library', null, () => C.send({ type: 'openLibrary', focus: id, surface: 'watch' })));
     items.push(wrapItem('Remove from library', 'item_remove', async () => {
       const rec = await C.send({ type: 'remove', id, source: 'watch_menu', surface: 'watch' });
-      if (cur && cur.id === id) { cur.record = null; cur.tracked = !!cur.settings.trackAll; }
+      if (cur && cur.id === id) setRecord(cur, null);
       C.toast('Removed from library', { featureId: 'item_remove', undo: async () => {
         await C.send({ type: 'restore', record: rec, source: 'undo_remove', surface: 'watch' });
-        if (cur && cur.id === id) { cur.record = rec; cur.tracked = true; }
+        if (cur && cur.id === id) setRecord(cur, rec);
       } });
     }));
     C.openMenu(anchor, items, { toggle: true, guardWhere: 'watch_menu', offsetY: 6, heightHint: 140, widthHint: 210 });
@@ -403,7 +424,7 @@
       await C.flush(true);
     }
     const res = await C.send({ type: 'add', id, positionSec: pos, source, surface: 'watch', pageMeta, closeTab, context: {} });
-    if (!closeTab && cur && cur.id === id) { cur.record = res.record; cur.tracked = true; }
+    if (!closeTab && cur && cur.id === id) setRecord(cur, res.record);
     return res;
   }
 
@@ -417,8 +438,15 @@
   });
 
   // ---------- navigation ----------
+  const MINI_GRACE_MS = 2500;
+  let leftAt = 0; // left the watch page, waiting to see whether the miniplayer takes over
   function onNavigate() {
-    const id = C.surface() === 'watch' ? U.videoIdFrom(location.href) : null;
+    const id = currentId(); // still the same video when it moves to the miniplayer
+    if (!id && cur && playerId() === cur.id) { // the miniplayer appears a moment after the page has changed
+      leftAt = leftAt || Date.now();
+      if (Date.now() - leftAt < MINI_GRACE_MS) { renderButton(); return; }
+    }
+    leftAt = 0;
     if (cur && cur.id !== id) endSession('navigated', id);
     if (id && (!cur || cur.id !== id)) {
       const v = first(document, 'video');
@@ -428,13 +456,14 @@
     if (!tickTimer && id) tickTimer = setInterval(C.guard('tick', () => {
       const v = first(document, 'video');
       if (v && v !== video) attachVideo(v);
+      if (C.surface() !== 'watch' && currentId() !== (cur && cur.id)) { onNavigate(); return; } // miniplayer closed, or moved on
       onTick();
     }), 1000);
     if (!id && tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     renderButton();
   }
   document.addEventListener('yt-navigate-finish', C.guard('watch_nav', onNavigate));
-  C.onIndex(() => renderButton());
+  C.onIndex(C.guard('watch_index', () => { renderButton(); return adoptIfSaved(); }));
   let btnQueued = false;
   new MutationObserver(() => {
     if (btnQueued || C.surface() !== 'watch') return;

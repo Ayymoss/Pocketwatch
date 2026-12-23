@@ -3,7 +3,8 @@
  *  - any watch here of at least history.MIN_PLAYED_SEC (watch_summary)
  *  - any YouTube history entry (historical_watch: Google Takeout, or read from youtube.com/feed/history)
  *  - the video was marked complete at some point (status_changed → completed), e.g. before it was removed
- * YouTube Music plays never count. pct is how far, when known.
+ * YouTube Music plays never count. pct is how far, when known; partial = started but not finished
+ * (history.verdict), which is not a tick.
  */
 (function (root, factory) {
   const history = (typeof require === 'function') ? require('./history.js') : root.WL.history;
@@ -16,30 +17,30 @@
   const TYPES = ['watch_summary', 'historical_watch', 'status_changed'];
 
   /** One event → null or { ts, source, pct } (pct null when unknown). */
-  function fromEvent(e, settings) {
+  function fromEvent(e) {
     const d = (e && e.data) || {};
     if (e.type === 'watch_summary') {
       if ((d.playedSec || 0) < history.MIN_PLAYED_SEC) return null;
-      const dur = d.durationSec || 0;
-      const pct = d.reason === 'ended' ? 100 : dur > 0 && d.furthestSec != null ? Math.min(100, Math.round(100 * d.furthestSec / dur)) : null;
-      return { ts: e.ts, source: WATCHED.HERE, pct };
+      return { ts: e.ts, source: WATCHED.HERE, pct: history.pctOf(e) };
     }
     if (e.type === 'historical_watch') {
       if (d.product === 'music') return null;
-      return { ts: e.ts, source: WATCHED_FROM_HISTORY[d.source] || null, pct: d.pct != null ? d.pct : null };
+      return { ts: e.ts, source: WATCHED_FROM_HISTORY[d.source] || null, pct: history.pctOf(e) };
     }
     if (e.type === 'status_changed' && d.to === 'completed') return { ts: e.ts, source: WATCHED.LIBRARY, pct: null };
     return null;
   }
 
-  /** A video's events → the latest watch, or null. */
+  /** A video's events → { ts, source } of the latest watch with { partial, pct } over all of them, or null. */
   function fromEvents(events, settings) {
     let best = null;
+    const counted = [];
     for (const e of events || []) {
-      const w = fromEvent(e, settings);
+      const w = fromEvent(e);
+      if (w) counted.push(e);
       if (w && (!best || w.ts > best.ts)) best = w;
     }
-    return best;
+    return best && Object.assign({}, best, history.verdict(counted, settings));
   }
 
   return { TYPES, fromEvent, fromEvents };

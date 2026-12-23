@@ -36,3 +36,13 @@ test('search matches title, channel and id', () => {
   assert.ok(H.matches(r, 'aaaaaaaaaaa'));
   assert.ok(!H.matches(r, 'gpu'));
 });
+
+test('rows say when a video was only partly watched; marked complete makes no row of its own', () => {
+  const rows = H.aggregate([
+    ev('historical_watch', 'ppppppppppp', 100, { source: 'youtube_history', pct: 53 }),
+    ev('historical_watch', 'fffffffffff', 90, { source: 'youtube_history', pct: 53 }),
+    ev('status_changed', 'fffffffffff', 95, { to: 'completed' }),
+    ev('status_changed', 'zzzzzzzzzzz', 95, { to: 'completed' }),
+  ], { settings: { completePct: 90 } });
+  assert.deepEqual(rows.map((r) => [r.id, r.partial, r.pct]), [['ppppppppppp', true, 53], ['fffffffffff', false, 100]]);
+});

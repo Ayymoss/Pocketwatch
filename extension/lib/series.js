@@ -2,10 +2,12 @@
  * original and the DeArrow title, within one channel. High-confidence groups are automatic, weaker ones are
  * suggestions; my corrections (reject, remove, accept, reorder) are remembered as overrides. Pure. */
 (function (root, factory) {
-  const api = factory();
+  const model = (typeof require === 'function') ? require('./model.js') : root.WL.model;
+  const url = (typeof require === 'function') ? require('./url.js') : root.WL.url;
+  const api = factory(model, url);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else { root.WL = root.WL || {}; root.WL.series = api; }
-})(globalThis, function () {
+})(globalThis, function (model, url) {
   const ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12, xiii: 13, xiv: 14, xv: 15, xvi: 16, xvii: 17, xviii: 18, xix: 19, xx: 20 };
   const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, first: 1, second: 2, third: 3, final: null };
   const num = (s) => { s = String(s).toLowerCase(); if (/^\d+$/.test(s)) return Number(s); if (ROMAN[s]) return ROMAN[s]; return WORDS[s] != null ? WORDS[s] : null; };
@@ -88,6 +90,65 @@
     return out;
   }
 
+  const EMPTY = () => ({ rejected: [], removed: {}, accepted: [], order: {}, manual: {}, extra: {} });
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const idList = (v) => (Array.isArray(v) ? [...new Set(v.filter(url.isValidId))] : []);
+
+  /** Overrides from storage or a file, with every part present and of the right type. */
+  function cleanOverrides(raw) {
+    const o = EMPTY();
+    if (!isObj(raw)) return o;
+    for (const k of ['rejected', 'accepted']) if (Array.isArray(raw[k])) o[k] = [...new Set(raw[k].filter((x) => typeof x === 'string'))];
+    if (isObj(raw.removed)) for (const id of Object.keys(raw.removed)) if (url.isValidId(id) && raw.removed[id]) o.removed[id] = true;
+    for (const k of ['order', 'extra']) if (isObj(raw[k])) for (const key of Object.keys(raw[k])) o[k][key] = idList(raw[k][key]);
+    if (isObj(raw.manual)) for (const key of Object.keys(raw.manual)) if (isObj(raw.manual[key])) o.manual[key] = { title: String(raw.manual[key].title || 'Series').slice(0, 200), ids: idList(raw.manual[key].ids) };
+    return o;
+  }
+
+  /**
+   * Apply one correction. e = { op, key, id, ids, title, newKey }. Returns the new overrides, or null if it makes no sense.
+   */
+  function editOverrides(overrides, e) {
+    const o = cleanOverrides(overrides);
+    const ids = idList(e.ids), key = e.key;
+    const unpin = (id) => {
+      for (const k in o.extra) o.extra[k] = o.extra[k].filter((x) => x !== id);
+      for (const k in o.manual) o.manual[k].ids = o.manual[k].ids.filter((x) => x !== id);
+    };
+    if (e.op === 'confirm' && key) { if (!o.accepted.includes(key)) o.accepted.push(key); }
+    else if (e.op === 'reject' && key) { if (!o.rejected.includes(key)) o.rejected.push(key); o.accepted = o.accepted.filter((k) => k !== key); delete o.manual[key]; }
+    else if (e.op === 'remove' && e.id) { o.removed[e.id] = true; unpin(e.id); }
+    else if (e.op === 'add' && key && e.id) {
+      // dragged into a series (or added as a missing part): it belongs there from now on
+      unpin(e.id); delete o.removed[e.id];
+      if (o.manual[key]) o.manual[key].ids.push(String(e.id));
+      else { if (!o.extra[key]) o.extra[key] = []; o.extra[key].push(String(e.id)); }
+      if (ids.length) o.order[key] = ids.slice(0, 500);
+    } else if (e.op === 'order' && key && ids.length) o.order[key] = ids.slice(0, 500);
+    else if (e.op === 'make' && ids.length >= 2) {
+      for (const id of ids) { delete o.removed[id]; unpin(id); }
+      o.manual[e.newKey] = { title: String(e.title || 'Series').slice(0, 200), ids };
+    } else return null;
+    return o;
+  }
+
+  /** Add imported corrections to mine. Mine win where the two disagree. */
+  function mergeOverrides(mine, theirs) {
+    const a = cleanOverrides(mine), b = cleanOverrides(theirs);
+    const placed = new Set(); // already in a series of mine
+    for (const part of ['manual', 'extra']) for (const k in a[part]) for (const id of part === 'manual' ? a.manual[k].ids : a.extra[k]) placed.add(id);
+    for (const k of b.rejected) if (!a.rejected.includes(k) && !a.accepted.includes(k)) a.rejected.push(k);
+    for (const k of b.accepted) if (!a.rejected.includes(k) && !a.accepted.includes(k)) a.accepted.push(k);
+    for (const id in b.removed) if (!placed.has(id)) a.removed[id] = true;
+    for (const k in b.manual) if (!a.manual[k]) {
+      const ids = b.manual[k].ids.filter((id) => !placed.has(id) && !a.removed[id]);
+      if (ids.length) a.manual[k] = Object.assign({}, b.manual[k], { ids });
+    }
+    for (const k in b.extra) for (const id of b.extra[k]) if (!placed.has(id) && !a.removed[id]) { a.extra[k] = a.extra[k] || []; if (!a.extra[k].includes(id)) a.extra[k].push(id); }
+    for (const k in b.order) if (!a.order[k]) a.order[k] = b.order[k];
+    return a;
+  }
+
   /**
    * Build series from library records. overrides: { rejected: [key], removed: { id: true }, accepted: [key],
    * order: { key: [id…] }, manual: { key: { title, ids: [id…] } }, extra: { key: [id…] } (videos I dragged into a series) }.
@@ -96,7 +157,8 @@
    * byId: Map(id → key) }. `missing` are parts linked from a member's description that aren't in the library.
    */
   function build(records, overrides) {
-    const o = Object.assign({ rejected: [], removed: {}, accepted: [], order: {}, manual: {}, extra: {} }, overrides || {});
+    const o = Object.assign(EMPTY(), overrides || {});
+    const corrected = new Set([...o.rejected, ...o.accepted, ...Object.keys(o.order), ...Object.keys(o.extra)]);
     const rejected = new Set(o.rejected), accepted = new Set(o.accepted);
     const recById = new Map(records.map((r) => [r.id, r]));
     const chOf = (r) => r.channelId || r.channel || '?';
@@ -125,14 +187,18 @@
         used.add(b);
         let members = exact.get(b).slice();
         let confidence = 'high';
+        const names = [b];
         for (const b2 of bases) {
           if (used.has(b2)) continue;
-          if (similarity(b, b2) >= 0.6) { used.add(b2); members = members.concat(exact.get(b2)); confidence = 'suggested'; }
+          if (similarity(b, b2) >= 0.6) { used.add(b2); names.push(b2); members = members.concat(exact.get(b2)); confidence = 'suggested'; }
         }
         const distinct = new Set(members.map((m) => m.p.index));
         if (distinct.size < members.length) confidence = 'suggested'; // two "Part 2"s: not sure
         const totals = members.map((m) => m.p.total).filter(Boolean);
-        groups.push({ key: ch + '|' + b, title: members[0].p.display || titleCase(b), channel: members[0].r.channel || null,
+        // A group of near-identical titles goes by any of them. Which comes first changes as videos are added,
+        // so keep to the one my corrections were saved under.
+        const keys = names.map((x) => ch + '|' + x);
+        groups.push({ key: keys.find((x) => corrected.has(x)) || keys[0], title: members[0].p.display || titleCase(b), channel: members[0].r.channel || null,
           ids: members.map((m) => m.r.id), confidence, total: totals.length ? Math.max(...totals) : null, missing: [] });
       }
     }
@@ -155,7 +221,8 @@
         const ga = memberOf.get(r.id), gb = memberOf.get(t.id);
         if (ga && gb) continue; // two different series never merge on their own
         if (ga || gb) { const g = ga || gb, add = ga ? t : r; g.ids.push(add.id); memberOf.set(add.id, g); continue; }
-        const g = { key: chOf(r) + '|links|' + [r.id, t.id].sort()[0], title: null, channel: r.channel || null, ids: [r.id, t.id], confidence: 'high', total: null, missing: [], links: true, n: linkGroup++ };
+        const keys = [r.id, t.id].sort().map((x) => chOf(r) + '|links|' + x);
+        const g = { key: keys.find((x) => corrected.has(x)) || keys[0], title: null, channel: r.channel || null, ids: [r.id, t.id], confidence: 'high', total: null, missing: [], links: true, n: linkGroup++ };
         groups.push(g); memberOf.set(r.id, g); memberOf.set(t.id, g);
       }
     }
@@ -208,11 +275,10 @@
   }
   function titleCase(s) { return s.replace(/\b\p{L}/gu, (c) => c.toUpperCase()); }
 
-  const watchable = (r) => (r.status === 'queued' || r.status === 'in_progress') && !(r.availability && r.availability.state === 'unavailable');
   /** The part to watch next: the first part still to watch (in progress counts). Archived or vanished parts are skipped,
    * so one missing part never blocks the rest. `skip` (Set of ids) lets a run builder step through the parts. */
   function nextPart(group, recById, skip) {
-    for (const id of group.ids) { const r = recById.get(id); if (r && watchable(r) && !(skip && skip.has(id))) return r; }
+    for (const id of group.ids) { const r = recById.get(id); if (r && model.isWatchable(r) && !(skip && skip.has(id))) return r; }
     return null;
   }
 
@@ -230,5 +296,5 @@
     return { done, count: group.ids.length, total: Math.max(group.total || 0, group.ids.length) };
   }
 
-  return { linksIn, parseTitle, parseRecord, normalise, similarity, build, nextPart, nextInSeriesFn, progress, applyOrder };
+  return { cleanOverrides, editOverrides, mergeOverrides, linksIn, parseTitle, parseRecord, normalise, similarity, build, nextPart, nextInSeriesFn, progress, applyOrder };
 });

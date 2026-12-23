@@ -23,10 +23,12 @@
     // Completed = one timeline: finished library videos + watch history (Takeout + this browser)
     histSrc: localStorage.getItem('wl-hist-src') || 'all',
     historyEvents: null, historyRows: [],
-    len: '', tag: '', added: '', selecting: false, selected: new Set(), openSeries: new Set(), stackOf: new Map(), stackChild: new Set(), stackGroupById: new Map(), series: null, seriesOv: {},
-    historyLoadedAt: 0, lastList: [], lastSelId: null, bulkPrompt: null,
+    len: '', tag: '', added: '', selecting: false, selected: new Set(), openSeries: new Set(), stackOf: new Map(), childOf: new Map(), series: null, seriesOv: {},
+    historyLoadedAt: 0, lastList: [], lastSelId: null, bulkPrompt: null, bulkText: '', sync: null,
   };
   const F = WL.filter;
+  const L = WL.listing;
+  const { isHist } = L;
   const isPage = () => state.view === 'settings' || state.view === 'insights' || state.view === 'usage';
   const curFilter = () => ({ q: state.q, channel: state.channel, len: state.len, tag: state.tag, added: state.added });
   const main = document.getElementById('main');
@@ -35,6 +37,7 @@
   feature(isSidebar ? 'sidebar' : 'library_page', 'exposed');
 
   // ---------- data ----------
+  const due = new Set(); // see "refreshing" below
   async function load() {
     const [recs, ov] = await Promise.all([send({ type: 'list' }), send({ type: 'seriesState' })]);
     state.records = recs; state.seriesOv = ov || {};
@@ -44,36 +47,13 @@
   }
 
   // ---------- series stacks (spec 11.6) ----------
-  /** One stack per series in Continue / Queued: the first part in series order leads, the rest fold under it. */
-  function stackSeries(list) {
-    const S = state.series;
-    state.stackOf = new Map(); state.stackChild = new Set(); state.stackGroupById = new Map();
-    if (!S || !S.groups.length) return list;
-    const groups = new Map(S.groups.map((g) => [g.key, g]));
-    const inList = new Map(list.map((r) => [r.id, r]));
-    const out = [], placed = new Set();
-    for (const r of list) {
-      const k = S.byId.get(r.id);
-      if (!k) { out.push(r); continue; }
-      if (placed.has(k)) continue;
-      placed.add(k);
-      const g = groups.get(k);
-      const members = g.ids.map((id) => inList.get(id)).filter(Boolean);
-      if (members.length < 2) { out.push(r); continue; }
-      state.stackOf.set(members[0].id, { g, members });
-      for (const m of members) state.stackGroupById.set(m.id, g);
-      out.push(members[0]);
-      if (state.openSeries.has(k)) for (const m of members.slice(1)) { state.stackChild.add(m.id); out.push(m); }
-    }
-    return out;
-  }
   function seriesHeader(info) {
     const { g, members } = info;
     const recById = new Map(state.records.map((r) => [r.id, r]));
     const p = WL.series.progress(g, recById);
     const open = state.openSeries.has(g.key);
     if (!state.seriesExposed) { state.seriesExposed = true; feature('series_stack', 'exposed'); }
-    const edit = (op, fid, extra) => async () => { feature(fid, 'used', { op }); await send(Object.assign({ type: 'seriesEdit', op, key: g.key, surface: SURFACE }, extra || {})); await load(); render(); };
+    const edit = (op, fid, extra) => async () => { feature(fid, 'used', { op }); await send(Object.assign({ type: 'seriesEdit', op, key: g.key, surface: SURFACE }, extra || {})); await refresh('records'); };
     const h = el('div', { class: 'series-h' + (g.confidence === 'suggested' ? ' suggested' : ''), title: 'Drop a video here to add it to this series' },
       el('span', { class: 'series-t', text: `${g.confidence === 'suggested' ? 'Looks like a series' : 'Series'} · ${g.title}` }),
       el('span', { class: 'small', text: `${p.done} of ${p.total} watched${g.channel ? ' · ' + g.channel : ''}` }),
@@ -101,7 +81,7 @@
     const b = el('button', { class: 'link', text: `Add ${n} missing part${n > 1 ? 's' : ''}…`, title: 'Linked from the descriptions of this series' });
     b.addEventListener('click', () => {
       const host = b.closest('.series-h, dd');
-      if (host.nextElementSibling && host.nextElementSibling.classList.contains('add-rest')) { host.nextElementSibling.remove(); return; }
+      if (host.nextElementSibling && host.nextElementSibling.classList.contains('add-rest')) { host.nextElementSibling.remove(); if (due.size) refreshSoon(); return; }
       host.after(addRestPanel(g));
     });
     return b;
@@ -131,9 +111,9 @@
           await send({ type: 'add', id: m.id, source: 'series', surface: SURFACE, context: { series: g.title } });
           await send({ type: 'seriesEdit', op: 'add', key: g.key, id: m.id, via: 'missing', surface: SURFACE });
         }
-        await load(); render();
+        await refresh('records');
       });
-      box.append(el('div', { class: 'row' }, go, el('button', { class: 'link', text: 'Cancel', onclick: () => box.remove() })));
+      box.append(el('div', { class: 'row' }, go, el('button', { class: 'link', text: 'Cancel', onclick: () => { box.remove(); if (due.size) refreshSoon(); } })));
     });
     return box;
   }
@@ -167,7 +147,7 @@
       await send({ type: 'seriesEdit', op: 'add', key: g.key, id, ids, via: 'drag', surface: SURFACE });
     }
     state.openSeries.add(g.key);
-    await load(); render();
+    await refresh('records');
   }
   function seriesRow(r) {
     const S = state.series;
@@ -180,27 +160,26 @@
       if (j < 0 || j >= ids.length) return;
       [ids[i], ids[j]] = [ids[j], ids[i]];
       feature('series_reorder', 'used');
-      await send({ type: 'seriesEdit', op: 'order', key: k, ids, surface: SURFACE }); await load(); render();
+      await send({ type: 'seriesEdit', op: 'order', key: k, ids, surface: SURFACE }); await refresh('records');
     };
     return el('span', {}, `${g.title} · part ${i + 1} of ${g.ids.length}${g.confidence === 'suggested' ? ' (suggested)' : ''} `,
       el('button', { class: 'link', text: 'Earlier', disabled: i === 0, onclick: move(-1) }), ' ',
       el('button', { class: 'link', text: 'Later', disabled: i === g.ids.length - 1, onclick: move(1) }), ' ',
-      el('button', { class: 'link', text: 'Not part of this series', onclick: async () => { feature('series_remove', 'used'); await send({ type: 'seriesEdit', op: 'remove', id: r.id, surface: SURFACE }); await load(); render(); } }),
+      el('button', { class: 'link', text: 'Not part of this series', onclick: async () => { feature('series_remove', 'used'); await send({ type: 'seriesEdit', op: 'remove', id: r.id, surface: SURFACE }); await refresh('records'); } }),
       g.missing && g.missing.length ? ' ' : null, addRestButton(g));
   }
 
   /** Watch history straight from the log (read-only here; the library stays small). */
-  async function loadHistory(force) {
-    if (!force && state.historyEvents && Date.now() - state.historyLoadedAt < 30000) return;
+  async function loadHistory() {
     await send({ type: 'flushLog' });
-    const [imported, local] = await Promise.all([WL.db.eventsByType('historical_watch'), WL.db.eventsByType('watch_summary')]);
-    state.historyEvents = imported.concat(local);
+    const [imported, local, status] = await Promise.all(['historical_watch', 'watch_summary', 'status_changed'].map((t) => WL.db.eventsByType(t)));
+    state.historyEvents = imported.concat(local, status);
     state.historyLoadedAt = Date.now();
     rebuildHistory();
   }
   function rebuildHistory() {
     if (!state.historyEvents) return;
-    state.historyRows = WL.history.aggregate(state.historyEvents, { excludeIds: new Set(state.records.map((r) => r.id)) });
+    state.historyRows = WL.history.aggregate(state.historyEvents, { excludeIds: new Set(state.records.map((r) => r.id)), settings: state.settings });
     for (const r of state.historyRows) if (!r.title) applyLookedUp(r);
   }
 
@@ -239,72 +218,27 @@
     }
     if (lookQueue.size) lookTimer = setTimeout(lookUpTitles, 200);
   }
-  const isHist = (r) => r.kind === 'history';
-  const doneTs = (r) => (isHist(r) ? r.lastTs : r.completedAt || r.lastWatchedAt || r.addedAt);
-
-  function filtered() {
-    const v = VIEWS[state.view];
-    let list = state.records.filter((r) => r.status === v.status);
-    if (state.view === 'completed') {
-      if (state.histSrc === 'history') list = [];
-      if (state.histSrc !== 'library') list = list.concat(state.historyRows.map((h) => Object.assign({ kind: 'history' }, h)));
-    }
-    const f = curFilter();
-    if (F.isActive(f)) { const now = Date.now(); list = list.filter((r) => F.matches(r, f, now)); }
-    const cats = state.settings.sbCategories;
-    const rem = (r) => { const x = model.remaining(r, cats); return x == null ? Infinity : x; };
-    const by = {
-      recent: (a, b) => (b.lastWatchedAt || b.completedAt || b.addedAt) - (a.lastWatchedAt || a.completedAt || a.addedAt),
-      added: (a, b) => b.addedAt - a.addedAt,
-      oldest: (a, b) => a.addedAt - b.addedAt,
-      length: (a, b) => (a.durationSec || Infinity) - (b.durationSec || Infinity),
-      length_desc: (a, b) => (b.durationSec || 0) - (a.durationSec || 0),
-      remaining: (a, b) => rem(a) - rem(b),
-      channel: (a, b) => (a.channel || '~').localeCompare(b.channel || '~') || b.addedAt - a.addedAt,
-      liked: (a, b) => ((b.ryd && b.ryd.ratio) || -1) - ((a.ryd && a.ryd.ratio) || -1) || ((b.ryd && b.ryd.likes) || 0) - ((a.ryd && a.ryd.likes) || 0),
-    }[state.sort];
-    if (state.view === 'completed') {
-      const first = (r) => (isHist(r) ? r.firstTs : r.addedAt);
-      const cmp = {
-        recent: (a, b) => doneTs(b) - doneTs(a),
-        added: (a, b) => first(b) - first(a),
-        oldest: (a, b) => first(a) - first(b),
-      }[state.sort] || by;
-      list.sort(cmp);
-    } else list.sort(by);
-    if (state.group) {
-      // keep the chosen order inside each channel; channels with the most videos first
-      const n = {};
-      for (const r of list) n[r.channel || ''] = (n[r.channel || ''] || 0) + 1;
-      const pos = new Map(list.map((r, i) => [r, i]));
-      list.sort((a, b) => (n[b.channel || ''] - n[a.channel || '']) || (a.channel || '~').localeCompare(b.channel || '~') || pos.get(a) - pos.get(b));
-    }
-    state.stackOf = new Map(); state.stackChild = new Set(); state.stackGroupById = new Map();
-    if ((state.view === 'queued' || state.view === 'continue') && !state.q) list = stackSeries(list);
-    return list;
-  }
-
   // ---------- rendering ----------
+  /** Fill a dropdown, but only when its options changed: rebuilding closes it under the mouse. */
+  function setOptions(sel, options, value) {
+    const sig = JSON.stringify(options);
+    if (sel._sig !== sig) { sel._sig = sig; sel.replaceChildren(...options.map(([v, text]) => el('option', { value: v, text }))); }
+    sel.value = value;
+  }
   /** Channel filter options for the current view, most videos first. */
   function renderChannels() {
     const sel = document.getElementById('channel');
     const v = VIEWS[state.view];
     const n = {};
     for (const r of state.records) if (!v || r.status === v.status) if (r.channel) n[r.channel] = (n[r.channel] || 0) + 1;
-    if (state.view === 'completed' && state.histSrc !== 'library') for (const h of state.historyRows) if (h.channel) n[h.channel] = (n[h.channel] || 0) + 1;
+    if (state.view === 'completed') for (const h of L.historyFor(state.historyRows, state.histSrc)) if (h.channel) n[h.channel] = (n[h.channel] || 0) + 1;
     const names = Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b));
     if (state.channel && !n[state.channel]) names.unshift(state.channel);
-    sel.textContent = '';
-    sel.append(el('option', { value: '', text: 'All channels' }), ...names.map((c) => el('option', { value: c, text: `${c} (${n[c] || 0})` })));
-    sel.value = state.channel;
+    setOptions(sel, [['', 'All channels'], ...names.map((c) => [c, `${c} (${n[c] || 0})`])], state.channel);
   }
 
   function renderCounts() {
-    const c = { continue: 0, queued: 0, completed: 0, archived: 0 };
-    for (const r of state.records) {
-      if (r.status === 'in_progress') c.continue++; else if (c[r.status] != null) c[r.status]++;
-    }
-    if (state.histSrc !== 'library') c.completed += state.historyRows.length;
+    const c = L.counts(state.records, state.historyRows, state.histSrc);
     for (const t of tabs) { const n = t.querySelector('.n'); if (n) n.textContent = c[t.dataset.view] ? String(c[t.dataset.view]) : ''; }
   }
 
@@ -371,13 +305,14 @@
   function historyNode(h, i) {
     const img = el('img', { alt: '', loading: 'lazy' });
     thumbSrc(h.id).then((s) => { img.src = s; });
-    const url = 'https://www.youtube.com/watch?v=' + h.id;
+    const url = WL.url.canonicalUrl(h.id);
     const thumb = el('a', { class: 'thumb', href: url, title: 'Play', onclick: (e) => { e.preventDefault(); play(h); } },
-      img, h.durationSec ? el('span', { class: 'dur', text: format.clock(h.durationSec) }) : null);
+      img, h.durationSec ? el('span', { class: 'dur', text: format.clock(h.durationSec) }) : null,
+      h.partial ? el('span', { class: 'prog' }, el('i', { style: `width:${h.pct}%` })) : null);
     const where = h.here && h.elsewhere ? 'here and on YouTube' : h.here ? 'in this browser' : 'YouTube history (any device)';
-    const bits = [h.channel, `watched ${format.dateShort(h.lastTs)}${h.count > 1 ? ` · ${h.count}×` : ''}`, where];
+    const bits = [h.channel, `${h.partial ? `partly watched (${h.pct}%)` : 'watched'} ${format.dateShort(h.lastTs)}${h.count > 1 ? ` · ${h.count}×` : ''}`, where];
     if (h.here && h.playedSec) bits.push(`played ${format.human(h.playedSec)}`);
-    const addBtn = el('button', { class: 'icon-btn', title: 'Add to library (to watch again)', 'aria-label': 'Add to library', text: '+' });
+    const addBtn = el('button', { class: 'icon-btn', title: h.partial ? 'Add to library (to finish it)' : 'Add to library (to watch again)', 'aria-label': 'Add to library', text: '+' });
     addBtn.addEventListener('click', async () => { addBtn.disabled = true; await addFromHistory(h); addBtn.textContent = '✓'; addBtn.title = 'Added to library'; });
     const acts = el('div', { class: 'acts' },
       el('button', { class: 'icon-btn', title: 'Play', 'aria-label': 'Play', text: '▶', onclick: () => play(h) }), addBtn);
@@ -392,7 +327,7 @@
     const chip = (v, label) => el('button', { class: 'chip', 'aria-pressed': String(state.histSrc === v), text: label, onclick: () => {
       state.histSrc = v; localStorage.setItem('wl-hist-src', v); state.shown = PAGE; state.sel = -1; feature('completed_history', 'used', { src: v }); render();
     } });
-    const n = state.historyRows.length;
+    const n = L.historyFor(state.historyRows, state.histSrc === 'all' ? 'all' : 'history').length;
     return el('div', { class: 'row hist-bar small' }, chip('all', 'Everything'), chip('library', 'Finished in library'), chip('history', 'Watch history'),
       el('span', { text: n ? `${n.toLocaleString()} videos from watch history` : 'No watch history yet: import Google Takeout in Settings → Data' }));
   }
@@ -401,6 +336,26 @@
     feature('history_add', 'used');
     await send({ type: 'add', id: h.id, source: 'history', surface: SURFACE, page: { domTitle: h.title || null, domChannel: h.channel || null }, context: { fromHistory: true } });
   }
+
+  /** Save a field shortly after typing stops, on leaving it, or when the page closes. Returns its "Saved" mark. */
+  const unsaved = new Set();
+  function autosave(field, fid, save) {
+    const mark = el('span', { class: 'small save-ind', role: 'status' });
+    let timer = null, last = field.value;
+    const now = async () => {
+      clearTimeout(timer); unsaved.delete(now);
+      if (field.value === last) return;
+      last = field.value;
+      feature(fid, 'used');
+      await save(last);
+      mark.textContent = ' Saved';
+      setTimeout(() => { mark.textContent = ''; }, 1500);
+    };
+    field.addEventListener('input', () => { unsaved.add(now); clearTimeout(timer); timer = setTimeout(now, 500); });
+    field.addEventListener('change', now);
+    return mark;
+  }
+  window.addEventListener('pagehide', () => { for (const save of [...unsaved]) save(); });
 
   function detailsNode(r) {
     const s = r.snapshot || {};
@@ -432,37 +387,11 @@
       const done = cp.filter((c) => c.watched).length;
       row('Chapters', el('div', {}, strip, el('div', { class: 'small', text: `${done} of ${cp.length} watched` })));
     }
-    const tagSaved = el('span', { class: 'small save-ind' });
     const tagIn = el('input', { type: 'text', class: 'tags-in', value: (r.tags || []).join(', '), placeholder: 'comma-separated, e.g. talks, maths', 'aria-label': 'Tags' });
-    let tagTimer = null, lastTagsVal = tagIn.value;
-    const saveTags = async () => {
-      clearTimeout(tagTimer); tagTimer = null;
-      if (tagIn.value === lastTagsVal) return;
-      lastTagsVal = tagIn.value;
-      feature('item_tags', 'used');
-      await send({ type: 'setTags', id: r.id, tags: F.parseTags(tagIn.value), surface: SURFACE });
-      tagSaved.textContent = ' Saved';
-      setTimeout(() => { if (tagSaved.textContent === ' Saved') tagSaved.textContent = ''; }, 1500);
-    };
-    tagIn.addEventListener('input', () => { clearTimeout(tagTimer); tagTimer = setTimeout(saveTags, 500); });
-    tagIn.addEventListener('change', saveTags);
-    dl.append(el('dt', { text: 'Tags' }), el('dd', {}, tagIn, tagSaved));
-    const noteSaved = el('span', { class: 'small save-ind' });
+    dl.append(el('dt', { text: 'Tags' }), el('dd', {}, tagIn, autosave(tagIn, 'item_tags', (v) => send({ type: 'setTags', id: r.id, tags: F.parseTags(v), surface: SURFACE }))));
     const note = el('textarea', { class: 'note-in', rows: '2', placeholder: 'Optional note (searchable)', 'aria-label': 'Note' });
     note.value = r.note || '';
-    let noteTimer = null, lastNoteVal = note.value;
-    const saveNote = async () => {
-      clearTimeout(noteTimer); noteTimer = null;
-      if (note.value === lastNoteVal) return;
-      lastNoteVal = note.value;
-      feature('item_note', 'used');
-      await send({ type: 'setNote', id: r.id, note: note.value, surface: SURFACE });
-      noteSaved.textContent = ' Saved';
-      setTimeout(() => { if (noteSaved.textContent === ' Saved') noteSaved.textContent = ''; }, 1500);
-    };
-    note.addEventListener('input', () => { clearTimeout(noteTimer); noteTimer = setTimeout(saveNote, 500); });
-    note.addEventListener('change', saveNote);
-    dl.append(el('dt', { text: 'Note' }), el('dd', {}, note, noteSaved));
+    dl.append(el('dt', { text: 'Note' }), el('dd', {}, note, autosave(note, 'item_note', (v) => send({ type: 'setNote', id: r.id, note: v, surface: SURFACE }))));
     if (s.viewCount != null) row('Views at save', Number(s.viewCount).toLocaleString());
     if (s.description) row('Description', el('div', { class: 'desc', text: s.description }));
     if (r.availability && r.availability.state === 'unavailable') {
@@ -489,15 +418,15 @@
     const recent = Date.now() - (res.at || 0) < 3 * 86400000;
     if (res.state === 'other_account') {
       out.push(box('warn', 'A different YouTube account is signed in than the one Pocketwatch syncs history from.',
-        btn('Sync this account instead', async () => { await send({ type: 'ytSync', adoptAccount: true }); await loadSync(); await load(); render(); })));
+        btn('Sync this account instead', async () => { await send({ type: 'ytSync', adoptAccount: true }); await refresh('records', 'history', 'sync'); })));
     } else if (res.state === 'signed_out' && recent) out.push(box('warn', 'Couldn\'t sync from YouTube history: this Firefox isn\'t signed in to YouTube.'));
     else if (res.state === 'consent' && recent) out.push(box('warn', 'Couldn\'t sync from YouTube history: YouTube is asking about cookies. Open YouTube once and answer its prompt.'));
     else if (res.state === 'parse_failed' && recent) out.push(box('warn', 'Couldn\'t read your YouTube history page (YouTube may have changed it). Progress bars on thumbnails still sync.'));
     if (st.changes && Date.now() - (st.changesAt || 0) < 3 * 86400000) {
       feature('youtube_sync', 'exposed');
       out.push(box('', `From your YouTube history: ${st.changes} video${st.changes > 1 ? 's' : ''} updated from another device.`,
-        btn('Undo', async () => { feature('youtube_sync_undo', 'used'); await send({ type: 'ytSyncUndo' }); await loadSync(); await load(); render(); }),
-        btn('OK', async () => { await send({ type: 'ytSyncDismiss' }); await loadSync(); render(); })));
+        btn('Undo', async () => { feature('youtube_sync_undo', 'used'); await send({ type: 'ytSyncUndo' }); await refresh('records', 'sync'); }),
+        btn('OK', async () => { await send({ type: 'ytSyncDismiss' }); await refresh('sync'); })));
     }
     if (st.gapSince) {
       out.push(box('', `You watched more elsewhere than one page of YouTube history shows. Open your YouTube history and scroll back to ${format.dateShort(st.gapSince)}; Pocketwatch reads it as you scroll.`,
@@ -507,7 +436,20 @@
     return out.length === 1 ? out[0] : el('div', {}, ...out);
   }
 
+  /** Redraw, leaving keyboard focus on the same control of the same video. */
   function render() {
+    const a = document.activeElement;
+    const item = a && main.contains(a) && a.closest('.item');
+    const name = (n) => n.tagName + '|' + (n.getAttribute('aria-label') || n.textContent);
+    const was = item && { id: item.dataset.id, name: name(a) };
+    draw();
+    if (!was || main.contains(document.activeElement)) return;
+    const again = main.querySelector(`.item[data-id="${CSS.escape(was.id)}"]`);
+    const same = again && [...again.querySelectorAll('button, a, input, textarea')].find((n) => name(n) === was.name);
+    if (same) same.focus({ preventScroll: true });
+  }
+
+  function draw() {
     const t0 = performance.now();
     tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === state.view)));
     renderCounts();
@@ -515,7 +457,7 @@
     renderChannels();
     renderFilters();
     renderPick();
-    renderBulk();
+    if (isPage()) renderBulk();
     if (state.view === 'settings') { main.className = ''; SettingsView.render(main, state.settings, async () => { state.settings = await send({ type: 'settings' }); }); return; }
     if (state.view === 'insights' || state.view === 'usage') {
       main.className = '';
@@ -525,8 +467,13 @@
     delete main.dataset.drawn;
     document.getElementById('layout').textContent = state.layout === 'grid' ? 'List' : 'Grid';
     main.className = state.layout === 'grid' && !isSidebar ? 'grid' : '';
-    const list = filtered();
-    state.lastList = list;
+    const { list, stackOf, childOf } = L.build({ records: state.records, historyRows: state.historyRows, view: state.view, status: VIEWS[state.view].status, histSrc: state.histSrc,
+      filter: curFilter(), sort: state.sort, group: state.group, series: state.series, openSeries: state.openSeries, settings: state.settings });
+    Object.assign(state, { lastList: list, stackOf, childOf });
+    // a bulk action only ever touches what I can see is selected
+    const listed = new Set(list.map((r) => r.id));
+    for (const id of [...state.selected]) if (!listed.has(id)) state.selected.delete(id);
+    renderBulk();
     main.textContent = '';
     const sb = syncBanner(); if (sb) main.append(sb);
     if (state.view === 'completed') { main.append(historyBar()); feature('completed_history', 'exposed'); }
@@ -566,10 +513,9 @@
         wrap.append(box);
         return;
       }
-      if (state.stackChild.has(r.id) && box) {
+      if (state.childOf.has(r.id) && box) {
         node.classList.add('in-series');
-        const g = state.stackGroupById.get(r.id);
-        if (g) partBadge(node, g, r.id);
+        partBadge(node, state.childOf.get(r.id), r.id);
         box.lastElementChild.append(node);
         return;
       }
@@ -589,10 +535,9 @@
     }
     const tags = F.allTags(state.records);
     tagSel.hidden = !tags.length && !state.tag;
-    tagSel.textContent = '';
-    tagSel.append(el('option', { value: '', text: 'All tags' }), ...tags.map((t) => el('option', { value: t.tag, text: `${t.tag} (${t.count})` })));
-    if (state.tag && !tags.some((t) => t.tag === state.tag)) tagSel.append(el('option', { value: state.tag, text: state.tag }));
-    tagSel.value = state.tag; lenSel.value = state.len; addSel.value = state.added;
+    const options = [['', 'All tags'], ...tags.map((t) => [t.tag, `${t.tag} (${t.count})`])];
+    if (state.tag && !tags.some((t) => t.tag === state.tag)) options.push([state.tag, state.tag]);
+    setOptions(tagSel, options, state.tag); lenSel.value = state.len; addSel.value = state.added;
   }
   function clearFilters() {
     state.q = ''; q.value = ''; state.channel = ''; state.len = ''; state.tag = ''; state.added = ''; state.shown = PAGE;
@@ -620,31 +565,17 @@
   const bulkBar = document.getElementById('bulk');
   function toggleSel(id, on, shift) {
     if (on == null) on = !state.selected.has(id);
-    if (shift && state.lastSelId && state.lastSelId !== id) {
-      const shown = state.lastList.slice(0, state.shown).filter((r) => !isHist(r));
-      const a = shown.findIndex((r) => r.id === state.lastSelId);
-      const b = shown.findIndex((r) => r.id === id);
-      if (a >= 0 && b >= 0) {
-        const [lo, hi] = a < b ? [a, b] : [b, a];
-        for (let i = lo; i <= hi; i++) {
-          const rid = shown[i].id;
-          if (on) state.selected.add(rid); else state.selected.delete(rid);
-          const n = main.querySelector(`.item[data-id="${CSS.escape(rid)}"]`);
-          if (n) { n.classList.toggle('picked', on); const cb = n.querySelector('.sel-cb'); if (cb) cb.checked = on; }
-        }
-        state.lastSelId = id;
-        renderBulk();
-        return;
-      }
+    const ids = (shift && state.lastSelId && L.range(state.lastList.slice(0, state.shown), state.lastSelId, id)) || [id];
+    for (const x of ids) {
+      if (on) state.selected.add(x); else state.selected.delete(x);
+      const n = main.querySelector(`.item[data-id="${CSS.escape(x)}"]`);
+      if (n) { n.classList.toggle('picked', on); const cb = n.querySelector('.sel-cb'); if (cb) cb.checked = on; }
     }
-    if (on) state.selected.add(id); else state.selected.delete(id);
     state.lastSelId = id;
     renderBulk();
-    const n = main.querySelector(`.item[data-id="${CSS.escape(id)}"]`);
-    if (n) { n.classList.toggle('picked', on); const cb = n.querySelector('.sel-cb'); if (cb) cb.checked = on; }
   }
   function openBulkPrompt(kind) {
-    state.bulkPrompt = kind;
+    state.bulkPrompt = kind; state.bulkText = '';
     renderBulk();
     const inp = bulkBar.querySelector('.bulk-prompt-in');
     if (inp) inp.focus();
@@ -654,6 +585,7 @@
     bulkBar.hidden = !on;
     document.getElementById('select').setAttribute('aria-pressed', String(state.selecting));
     if (!on) { state.bulkPrompt = null; return; }
+    const wasTyping = bulkBar.contains(document.activeElement);
     const ids = [...state.selected];
     const go = (action, label, extra) => el('button', { class: 'btn', text: label, disabled: !ids.length, onclick: () => doBulk(action, extra) });
     bulkBar.textContent = '';
@@ -664,6 +596,8 @@
         make: { placeholder: `Name this series of ${ids.length} videos`, btn: 'Create series' },
       }[state.bulkPrompt];
       const inp = el('input', { type: 'text', class: 'bulk-prompt-in', placeholder: cfg.placeholder, 'aria-label': cfg.placeholder });
+      inp.value = state.bulkText;
+      inp.addEventListener('input', () => { state.bulkText = inp.value; });
       const submit = async () => {
         const val = inp.value.trim();
         const kind = state.bulkPrompt;
@@ -674,7 +608,7 @@
             .sort((a, b) => String(a.uploadDate || '').localeCompare(String(b.uploadDate || '')) || a.addedAt - b.addedAt);
           feature('series_make', 'used', { n: recs.length });
           await send({ type: 'seriesEdit', op: 'make', ids: recs.map((r) => r.id), title: val, surface: SURFACE });
-          state.selected.clear(); await load(); render();
+          state.selected.clear(); await refresh('records');
         } else {
           const tags = F.parseTags(val);
           if (!tags.length) { renderBulk(); return; }
@@ -688,6 +622,7 @@
       bulkBar.append(inp,
         el('button', { class: 'btn primary', text: cfg.btn, onclick: submit }),
         el('button', { class: 'link', text: 'Cancel', onclick: () => { state.bulkPrompt = null; renderBulk(); } }));
+      if (wasTyping) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
       return;
     }
     bulkBar.append(el('strong', { text: `${ids.length} selected` }),
@@ -709,8 +644,10 @@
     feature(fid, 'used', { n: ids.length, action });
     const res = await send({ type: 'bulk', ids, action, tags: tags || null, surface: SURFACE });
     if (action !== 'tag' && action !== 'untag') state.selected.clear();
-    await load(); render();
-    if (action === 'delete') UI.toast(`Deleted ${res.changed} video${res.changed === 1 ? '' : 's'} (backup saved).`);
+    await refresh('records');
+    const n = `${res.changed} video${res.changed === 1 ? '' : 's'}`;
+    const said = { delete: `Deleted ${n} (backup saved).`, complete: `Marked ${n} complete`, uncomplete: `Marked ${n} not watched`, archive: `Archived ${n}`, restore: `Restored ${n}` }[action];
+    if (said) UI.toast(said, { featureId: fid, undo: res.undo && res.undo.length ? () => undoStatus(res.undo) : null });
     return res;
   }
 
@@ -721,10 +658,11 @@
   }
   async function setStatus(r, action, fid) {
     feature(fid, 'used', { action });
-    await send({ type: 'status', id: r.id, action, source: SURFACE, surface: SURFACE });
-    if (action === 'complete') UI.toast('Marked complete', { featureId: fid, undo: () => send({ type: 'status', id: r.id, action: 'uncomplete', source: 'undo', surface: SURFACE }) });
-    else if (action === 'archive') UI.toast('Archived', { featureId: fid, undo: () => send({ type: 'status', id: r.id, action: 'restore', source: 'undo', surface: SURFACE }) });
+    const res = await send({ type: 'status', id: r.id, action, source: SURFACE, surface: SURFACE });
+    const said = { complete: 'Marked complete', uncomplete: 'Marked not watched', archive: 'Archived', reset: 'Progress reset' }[action];
+    if (said && res.before) UI.toast(said, { featureId: fid, undo: () => undoStatus([{ id: r.id, before: res.before }]) });
   }
+  const undoStatus = (items) => send({ type: 'undoStatus', items, surface: SURFACE });
   async function removeItem(r) {
     feature('item_remove', 'used');
     const rec = await send({ type: 'remove', id: r.id, source: SURFACE, surface: SURFACE });
@@ -748,12 +686,13 @@
   // ---------- controls ----------
   function setView(v) {
     state.view = v; state.sel = -1; state.shown = PAGE; state.selected.clear(); state.lastSelId = null; state.bulkPrompt = null;
-    if (v === 'completed') loadHistory().then(() => { if (state.view === 'completed') render(); });
+    if (v === 'completed' && Date.now() - state.historyLoadedAt > 30000) due.add('history');
     if (VIEWS[v] && VIEWS[v].feature) feature(VIEWS[v].feature, 'used');
     if (v === 'settings') feature('settings_page', 'used');
     delete main.dataset.drawn;
     history.replaceState(null, '', location.pathname + location.search + '#' + v);
     render();
+    if (due.size && !isPage()) refresh();
   }
   tabs.forEach((t) => t.addEventListener('click', () => setView(t.dataset.view)));
   const q = document.getElementById('q');
@@ -765,6 +704,7 @@
       if (isPage()) state.view = 'queued';
       if (!searchLogged && state.q) { searchLogged = true; feature('library_search', 'used'); }
       render();
+      if (due.size && !isPage()) refresh();
     }, 150);
   });
   const chSel = document.getElementById('channel');
@@ -805,7 +745,8 @@
     if (next >= 0 && nodes[next]) { nodes[next].classList.add('sel'); nodes[next].scrollIntoView({ block: 'nearest' }); }
   }
   document.addEventListener('keydown', (e) => {
-    if ((e.target.matches && e.target.matches('input, select, textarea')) || e.ctrlKey || e.metaKey || e.altKey) {
+    const on = (sel) => !!(e.target.closest && e.target.closest(sel));
+    if (on('input:not([type="checkbox"]), select, textarea') || e.ctrlKey || e.metaKey || e.altKey) {
       if (e.key === 'Escape' && e.target === q) q.blur();
       return;
     }
@@ -819,7 +760,7 @@
       const prev = state.sel;
       state.sel = Math.max(0, Math.min(list.length - 1, state.sel + (e.key === 'j' ? 1 : -1)));
       updateSelection(prev, state.sel);
-    } else if (e.key === 'Enter' && list[state.sel]) { kb(); play(list[state.sel]); }
+    } else if (e.key === 'Enter' && list[state.sel] && !on('button, a, summary, input')) { kb(); play(list[state.sel]); }
     else if (e.key === 'c' && list[state.sel] && !isHist(list[state.sel]) && list[state.sel].status !== 'completed') { kb(); setStatus(list[state.sel], 'complete', 'item_complete'); }
     else if (e.key === 'a' && list[state.sel] && !isHist(list[state.sel]) && (list[state.sel].status === 'queued' || list[state.sel].status === 'in_progress')) { kb(); setStatus(list[state.sel], 'archive', 'item_archive'); }
     else if (e.key === 'x' && list[state.sel] && !isHist(list[state.sel])) { kb(); if (!state.selecting) { state.selecting = true; render(); } toggleSel(list[state.sel].id); }
@@ -829,31 +770,39 @@
     }
   });
 
-  // live updates (deferred while editing a note/tag field inside #main so typing isn't interrupted)
-  let reloadTimer = null, reloadPending = false;
-  const editingInMain = () => {
+  // ---------- refreshing ----------
+  // Every reload goes through here. `due` is what has changed since it was last read: 'records', 'history', 'sync'.
+  // Changes that arrive while I'm on Settings, typing, dragging or filling in a panel wait until I'm done.
+  let refreshTimer = null;
+  const LOADERS = { records: load, history: loadHistory, sync: loadSync };
+  const busy = () => {
     const a = document.activeElement;
-    return a && main.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
+    return !!dragId || !!main.querySelector('.add-rest') || !!(a && (main.contains(a) || bulkBar.contains(a)) && a.matches('textarea, input:not([type="checkbox"])'));
   };
-  async function flushReload() {
-    reloadPending = false;
-    await load();
-    render();
+  /** Reload now (what I just did changed something), with anything else that was waiting. */
+  async function refresh(...what) {
+    for (const w of what) due.add(w);
+    const now = [...due]; due.clear();
+    try { await Promise.all(now.map((w) => LOADERS[w]())); }
+    catch (e) { for (const w of now) due.add(w); throw e; } // still to do
+    if (!isPage()) render();
   }
-  main.addEventListener('focusout', () => {
-    if (reloadPending) setTimeout(() => { if (reloadPending && !editingInMain()) flushReload(); }, 100);
-  });
+  /** Reload when it won't get in the way. */
+  function refreshSoon(...what) {
+    for (const w of what) due.add(w);
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => { if (due.size && !isPage() && !busy()) refresh(); }, 300);
+  }
+  for (const t of ['focusout', 'dragend']) document.addEventListener(t, () => { if (due.size) refreshSoon(); });
+
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes.settings) state.settings = WL.settings.withDefaults(changes.settings.newValue);
-    if (changes.ytSync && !isPage()) loadSync().then(() => { if (VIEWS[state.view] && !editingInMain()) render(); });
-    if (Object.keys(changes).some((k) => k.startsWith('v:')) && !isPage()) {
-      clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(() => {
-        if (editingInMain()) { reloadPending = true; return; }
-        flushReload();
-      }, 300);
+    if (changes.settings) { state.settings = WL.settings.withDefaults(changes.settings.newValue); refreshSoon('records'); }
+    if (changes.ytSync) {
+      const at = (v) => (v && v.result && v.result.at) || 0;
+      refreshSoon('sync', ...(at(changes.ytSync.newValue) !== at(changes.ytSync.oldValue) ? ['history'] : []));
     }
+    if (changes.seriesOverrides || Object.keys(changes).some((k) => k.startsWith('v:'))) refreshSoon('records');
   });
 
   // initial view: #focus=<id> opens that video's details; #<view> restores the tab

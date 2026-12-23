@@ -49,6 +49,9 @@
     historyPage: ['ytd-browse[page-subtype="history"]'],
     historySection: ['ytd-item-section-renderer'],
     historySectionTitle: ['ytd-item-section-header-renderer #title'],
+    historyChip: ['yt-chip-cloud-chip-renderer', 'chip-view-model', 'yt-chip-cloud-chip-view-model'],
+    chipSelected: ['[aria-selected="true"]', '[aria-pressed="true"]', '.ytChipShapeActive', '.selected'], // on or inside a chip
+    moreItems: ['ytd-continuation-item-renderer'],
     cardTitle: [
       '#video-title', '.ytLockupMetadataViewModelTitle', '.yt-lockup-metadata-view-model__title', '.yt-lockup-metadata-view-model-wiz__title',
       '.ytp-videowall-still-info-title', 'h3 a', 'h3',
@@ -69,6 +72,7 @@
     ],
     player: ['#movie_player', '.html5-video-player'],
     video: ['#movie_player video.html5-main-video', 'video.html5-main-video', '#movie_player video', 'video'],
+    miniplayer: ['ytd-miniplayer[active]', 'ytd-app[miniplayer-is-active]', '#movie_player.ytp-player-minimized'],
     adShowing: ['#movie_player.ad-showing', '.html5-video-player.ad-showing'],
     sidebar: ['#secondary', 'ytd-watch-next-secondary-results-renderer', '#related'],
     autonavCancel: ['.ytp-autonav-endscreen-upnext-cancel-button', 'button.ytp-autonav-endscreen-upnext-cancel-button'],

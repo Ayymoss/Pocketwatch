@@ -97,5 +97,5 @@ button.link:hover { text-decoration: underline; }
 .ev-foot { justify-content: space-between; margin-top: 6px; }
 .save-ind { color: var(--ok); margin-left: 6px; }
 .bulk-prompt-in { flex: 1; min-width: 200px; max-width: 420px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
-.wl-toast { position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none; z-index: 100; display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-radius: 999px; background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.18); transition: opacity .15s, transform .15s; font-size: 13px; }
-.wl-toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.wl-toast { position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none; z-index: 100; display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-radius: 999px; background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.18); visibility: hidden; transition: opacity .15s, transform .15s, visibility .15s; font-size: 13px; }
+.wl-toast.show { visibility: visible; opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }

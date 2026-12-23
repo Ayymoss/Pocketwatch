@@ -9,6 +9,10 @@
   let settings = null;
   const indexListeners = new Set();
 
+  // After an update or reload of the add-on, its new scripts start in pages that still show the old ones'
+  // buttons, which no longer do anything: clear those away first.
+  document.querySelectorAll('.wl-tb, .wl-wb, .wl-shelf, .wl-toast, .wl-menu, .wl-resume, .wl-countdown').forEach((n) => n.remove());
+
   function send(msg) { return browser.runtime.sendMessage(msg); }
 
   function surface() { return format.surfaceFromUrl(location.href); }
@@ -88,6 +92,9 @@
     function hide() { toastEl.classList.remove('wl-show'); }
   }
 
+  /** Undo a status change: put back what the change returned as `before`. */
+  function undoStatus(id, before, surf) { return send({ type: 'undoStatus', items: [{ id, before }], surface: surf || surface() }); }
+
   // ---------- library index (videoId -> [statusCode, pct]) ----------
   async function loadIndex() {
     const r = await browser.storage.local.get(['index', 'settings']);
@@ -166,5 +173,5 @@
   });
 
   loadIndex();
-  root.WLC = { send, surface, logEvent, flush, feature, newPageView, exposedCounts, guard, reportError, toast, openMenu, closeMenu, stateOf, chapterStrip, onIndex, getSettings, loadIndex };
+  root.WLC = { send, surface, logEvent, flush, feature, newPageView, exposedCounts, guard, reportError, toast, undoStatus, openMenu, closeMenu, stateOf, chapterStrip, onIndex, getSettings, loadIndex };
 })(globalThis);

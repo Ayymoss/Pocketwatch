@@ -1,12 +1,11 @@
 /* Add-to-library icon on every thumbnail, navigation intents, page views, selector health. */
 (function (root) {
-  const { url: U, format } = root.WL;
-  const { first, closest, all, SEL } = root.WLSel;
+  const { url: U } = root.WL;
+  const { first, closest, SEL } = root.WLSel;
   const C = root.WLC;
+  const { onScan, queueScan, takeStats, surfaceOf, cardInfo } = root.WLScan;
   const processed = new WeakMap(); // host -> button
   const buttons = new Set();
-  let scanQueued = false;
-  let scanMs = 0, scans = 0, genericMatches = 0;
   let pageViewStart = Date.now();
   // videos not in the library that the activity log says I've watched: id -> { ts, source, pct } or null
   const hist = new Map();
@@ -33,32 +32,6 @@
     return svg;
   }
 
-  /** Surface of a thumbnail, refined by where on the page it sits. */
-  function surfaceOf(el) {
-    if (closest(el, 'endScreen')) return 'end_screen';
-    const s = C.surface();
-    if (s === 'watch' && closest(el, 'sidebar')) return 'watch_sidebar';
-    return s;
-  }
-
-  function cardInfo(anchor, host) {
-    const card = closest(anchor, 'card') || host;
-    const titleEl = first(card, 'cardTitle');
-    const chEl = first(card, 'cardChannel');
-    const durEl = first(card, 'duration') || first(anchor, 'duration');
-    let durText = durEl && durEl.textContent;
-    if (!durText) {
-      // generic fallback: any short text that looks like a clock inside the thumbnail
-      const cand = [...anchor.querySelectorAll('span,div,p')].find((n) => /^\s*\d{1,2}(:\d{2}){1,2}\s*$/.test(n.textContent || ''));
-      durText = cand && cand.textContent;
-    }
-    return {
-      domTitle: titleEl ? (titleEl.getAttribute('title') || titleEl.textContent || '').trim().slice(0, 300) : null,
-      domChannel: chEl ? (chEl.textContent || '').trim().slice(0, 200) : null,
-      domDurationSec: format.parseDurationText(durText),
-    };
-  }
-
   function currentWatchId() { return C.surface() === 'watch' ? U.videoIdFrom(location.href) : null; }
 
   function contextFor(el) {
@@ -79,16 +52,22 @@
   function render(btn) {
     const id = btn.dataset.vid;
     const st = C.stateOf(id);
+    const shows = JSON.stringify([id, st, st ? null : hist.get(id)]);
+    if (btn._shows === shows) return; // nothing to redraw (YouTube's page has many of these)
+    btn._shows = shows;
     btn.dataset.state = st ? st.status : 'none';
     btn.style.removeProperty('--wl-pct');
     let child;
     const h = !st && hist.get(id);
     if (h) {
-      btn.dataset.state = 'watched';
-      child = icon('done');
+      btn.dataset.state = h.partial ? 'partial' : 'watched';
+      if (h.partial) {
+        child = document.createElement('span'); child.className = 'wl-ring';
+        btn.style.setProperty('--wl-pct', String(h.pct));
+      } else child = icon('done');
       const when = new Date(h.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
       const how = root.WL.sources.WATCHED_LABEL[h.source] || '';
-      btn.title = `Watched${how} · ${when}${h.pct != null && h.pct < 100 ? ` · ${h.pct}%` : ''} · not in library · click to add`;
+      btn.title = `${h.partial ? 'Partly watched' : 'Watched'}${how} · ${when}${h.pct != null && h.pct < 100 ? ` · ${h.pct}%` : ''} · not in library · click to add`;
     } else if (!st) { child = icon('add'); btn.title = 'Add to Watch Library'; }
     else if (st.status === 'completed') { child = icon('done'); btn.title = 'Watched · click for options'; }
     else if (st.status === 'archived') { child = icon('archived'); btn.title = 'Archived · click for options'; }
@@ -154,13 +133,13 @@
     const items = [];
     if (st.status !== 'completed') items.push(wrapItem('Mark complete', async () => {
       C.feature('item_complete', 'used', { via: 'thumb_menu' }, surf);
-      await C.send({ type: 'status', id, action: 'complete', source: 'thumb_menu', surface: surf });
-      C.toast('Marked complete', { featureId: 'item_complete', undo: () => C.send({ type: 'status', id, action: 'uncomplete', source: 'undo', surface: surf }) });
+      const res = await C.send({ type: 'status', id, action: 'complete', source: 'thumb_menu', surface: surf });
+      C.toast('Marked complete', { featureId: 'item_complete', undo: () => C.undoStatus(id, res.before, surf) });
     }));
     if (st.status === 'queued' || st.status === 'in_progress') items.push(wrapItem('Archive', async () => {
       C.feature('item_archive', 'used', { via: 'thumb_menu', action: 'archive' }, surf);
-      await C.send({ type: 'status', id, action: 'archive', source: 'thumb_menu', surface: surf });
-      C.toast('Archived', { featureId: 'item_archive', undo: () => C.send({ type: 'status', id, action: 'restore', source: 'undo', surface: surf }) });
+      const res = await C.send({ type: 'status', id, action: 'archive', source: 'thumb_menu', surface: surf });
+      C.toast('Archived', { featureId: 'item_archive', undo: () => C.undoStatus(id, res.before, surf) });
     }));
     if (st.status === 'archived') items.push(wrapItem('Restore', () => {
       C.feature('item_archive', 'used', { via: 'thumb_menu', action: 'restore' }, surf);
@@ -175,47 +154,36 @@
     C.openMenu(btn, items, { guardWhere: 'thumb_menu', offsetY: 4, heightHint: 140, widthHint: 200 });
   }
 
-  // ---------- scanning ----------
-  function hostFor(anchor) {
-    if (anchor.matches('.ytp-videowall-still')) return anchor;
-    return anchor.parentElement;
+  // ---------- one icon per thumbnail ----------
+  function place(a, host, id) {
+    let btn = processed.get(host);
+    if (btn && !btn.isConnected) { processed.delete(host); btn = null; }
+    // one icon per card: a second link in the same card (e.g. the title) doesn't get its own
+    if (!btn) { const card = closest(a, 'card'); if (card && card !== host && card.querySelector('.wl-tb')) return; }
+    if (!id) { if (btn) btn.hidden = true; return; }
+    if (btn && btn.hidden) btn.hidden = false;
+    if (!hist.has(id) && !C.stateOf(id)) queueHistory(id);
+    if (!btn) { btn = makeButton(host, a, id); processed.set(host, btn); }
+    else markHost(host);
+    if (btn.dataset.vid !== id && (btn._anchor === a || !btn._anchor.isConnected || U.videoIdFrom(btn._anchor.getAttribute('href'), location.origin) !== btn.dataset.vid)) {
+      // YouTube recycles cards: follow the new video
+      btn.dataset.vid = id; btn._anchor = a; btn.hidden = false; render(btn);
+    }
   }
+  onScan({ enabled: () => C.getSettings().thumbButton !== false, each: place, done: () => { for (const b of buttons) if (!b.isConnected) buttons.delete(b); } });
 
-  function scan() {
-    scanQueued = false;
+  // Library or settings changed: redraw what differs, and only in a tab I can see.
+  let stale = false;
+  function refresh() {
+    if (document.hidden) { stale = true; return; }
+    stale = false;
     const s = C.getSettings();
     if (s.thumbButton === false) { for (const b of buttons) b.remove(); buttons.clear(); return; }
-    const t0 = performance.now();
-    // only thumbnail-sized links: skips title links that share a class with the thumbnail, and
-    // links not laid out yet (they are picked up by a later scan)
-    const sized = (a, w, h) => { const r = a.getBoundingClientRect(); return r.width >= w && r.height >= h; };
-    const specific = all(document, 'thumbAnchors').filter((a) => sized(a, 60, 45));
-    const known = new Set(specific);
-    const generic = all(document, 'thumbAnchorsGeneric').filter((a) => !known.has(a) && sized(a, 120, 60));
-    genericMatches = generic.length;
-    for (const a of specific.concat(generic)) {
-      if (closest(a, 'thumbExclude')) continue;
-      const id = U.videoIdFrom(a.getAttribute('href'), location.origin);
-      const host = hostFor(a);
-      if (!host) continue;
-      let btn = processed.get(host);
-      if (btn && !btn.isConnected) { processed.delete(host); btn = null; }
-      // one icon per card: a second link in the same card (e.g. the title) doesn't get its own
-      if (!btn) { const card = closest(a, 'card'); if (card && card !== host && card.querySelector('.wl-tb')) continue; }
-      if (!id) { if (btn) btn.hidden = true; continue; }
-      if (btn && btn.hidden) btn.hidden = false;
-      harvest(a, host, id);
-      if (!hist.has(id) && !C.stateOf(id)) queueHistory(id);
-      if (!btn) { btn = makeButton(host, a, id); processed.set(host, btn); }
-      else markHost(host);
-      if (btn.dataset.vid !== id && (btn._anchor === a || !btn._anchor.isConnected || U.videoIdFrom(btn._anchor.getAttribute('href'), location.origin) !== btn.dataset.vid)) {
-        // YouTube recycles cards: follow the new video
-        btn.dataset.vid = id; btn._anchor = a; btn.hidden = false; render(btn);
-      }
-    }
-    for (const b of buttons) if (!b.isConnected) buttons.delete(b);
-    scanMs += performance.now() - t0; scans++;
+    for (const b of buttons) { b.dataset.corner = s.thumbCorner || 'top-left'; render(b); }
+    queueScan();
   }
+  C.onIndex(refresh);
+  document.addEventListener('visibilitychange', C.guard('thumbs_visible', () => { if (stale && !document.hidden) refresh(); }));
 
   // ---------- watched before (not in the library): ask the background about new ids in batches ----------
   function queueHistory(id) {
@@ -235,107 +203,6 @@
     for (const b of buttons) if (res[b.dataset.vid]) render(b);
   }
 
-  // ---------- YouTube's own progress (any device) for sync: see bg/ytsync.js ----------
-  const sentReading = new Map(); // id(@day) -> pct last sent
-  const pendingReading = { history_page: new Map(), thumbnail: new Map() };
-  let readingTimer = null;
-  function harvest(a, host, id) {
-    const s = C.getSettings();
-    if (s.ytHistorySync === false) return;
-    const onHistory = C.surface() === 'history';
-    const card = closest(a, 'card') || host;
-    const bar = first(card, 'resumeBar');
-    const w = bar && bar.style && bar.style.width;
-    const pct = w && /%$/.test(w) ? Math.round(parseFloat(w)) : null;
-    let key, item, source;
-    if (onHistory) {
-      // only entries of the history list itself, under a day heading. Anything else on the page (the home
-      // feed or a watch page still on screen during navigation, a hidden page YouTube keeps) is not history.
-      const page = closest(a, 'historyPage');
-      if (!page || page.hidden) return;
-      const sec = closest(a, 'historySection');
-      const t = sec && page.contains(sec) && first(sec, 'historySectionTitle');
-      const dayLabel = t ? (t.textContent || '').trim().slice(0, 40) : null;
-      if (!dayLabel) return;
-      key = id + '@' + dayLabel;
-      if (sentReading.has(key) && sentReading.get(key) === pct) return;
-      const info = cardInfo(a, host);
-      source = 'history_page';
-      item = { id, pct, dayLabel, title: info.domTitle, channel: info.domChannel, durationSec: info.domDurationSec };
-    } else {
-      // elsewhere only library videos that YouTube says are further along than I have them
-      const st = C.stateOf(id);
-      if (pct == null || !st || st.status === 'completed' || pct <= (st.pct || 0) + 1) return;
-      key = id;
-      if (sentReading.get(key) === pct) return;
-      source = 'thumbnail';
-      item = { id, pct };
-    }
-    pendingReading[source].set(key, { item, surface: C.surface() });
-    if (!readingTimer) readingTimer = setTimeout(C.guard('send_readings', sendReadings), 3000);
-  }
-  function sendReadings() {
-    readingTimer = null;
-    for (const source of ['history_page', 'thumbnail']) {
-      const bucket = pendingReading[source];
-      if (!bucket.size) continue;
-      const items = [], keys = [];
-      let surf = source === 'history_page' ? 'history' : C.surface();
-      for (const [k, entry] of bucket) { items.push(entry.item); keys.push([k, entry.item.pct]); surf = entry.surface; }
-      bucket.clear();
-      for (const [k, p] of keys) sentReading.set(k, p);
-      C.send({ type: 'ytItems', source, items, surface: surf }).catch(() => {});
-    }
-  }
-
-  function queueScan() {
-    if (scanQueued) return;
-    scanQueued = true;
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(C.guard('scan', scan), { timeout: 400 });
-    else setTimeout(C.guard('scan', scan), 50);
-  }
-
-  // ---------- history page: the list as shown, so false entries logged earlier can be dropped ----------
-  let sectionsTimer = null, sectionsSent = '';
-  function queueSections() {
-    if (sectionsTimer || C.surface() !== 'history') return;
-    sectionsTimer = setTimeout(C.guard('history_sections', sendSections), 3000);
-  }
-  /** The unfiltered list only: no search, and the first chip ("All") selected. null if unsure. */
-  function unfilteredHistory(page) {
-    const q = new URLSearchParams(location.search);
-    for (const k of q.keys()) if (k !== 'hl') return false;
-    const chips = page.querySelectorAll('yt-chip-cloud-chip-renderer, chip-view-model, yt-chip-cloud-chip-view-model');
-    if (!chips.length) return false;
-    const sel = (c) => c.hasAttribute('selected') || c.matches('[aria-selected="true"]') || !!c.querySelector('[aria-selected="true"], [aria-pressed="true"], .ytChipShapeActive, .selected');
-    return sel(chips[0]) && ![...chips].slice(1).some(sel);
-  }
-  function sendSections() {
-    sectionsTimer = null;
-    if (C.surface() !== 'history' || C.getSettings().ytHistorySync === false) return;
-    const page = first(document, 'historyPage');
-    if (!page || page.hidden || !unfilteredHistory(page)) return;
-    const sections = [];
-    for (const sec of page.querySelectorAll('ytd-item-section-renderer')) {
-      const t = first(sec, 'historySectionTitle');
-      const label = t ? (t.textContent || '').trim().slice(0, 40) : '';
-      if (!label) return; // a list we can't read: don't judge it
-      const ids = new Set();
-      for (const a of sec.querySelectorAll('a[href]')) { const id = U.videoIdFrom(a.getAttribute('href'), location.origin); if (id) ids.add(id); }
-      sections.push({ label, ids: [...ids] });
-    }
-    if (!sections.length) return;
-    const more = !!page.querySelector('ytd-continuation-item-renderer');
-    const sig = JSON.stringify([sections, more]);
-    if (sig === sectionsSent) return;
-    sectionsSent = sig;
-    C.send({ type: 'historyList', sections, more }).catch(() => {});
-  }
-
-  const mo = new MutationObserver(() => { queueScan(); queueSections(); });
-  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
-  C.onIndex(() => { for (const b of buttons) { b.dataset.corner = C.getSettings().thumbCorner || 'top-left'; render(b); } queueScan(); });
-
   // ---------- navigation intents (what led me to a video) ----------
   function onLinkClick(ev) {
     const a = ev.target.closest && ev.target.closest('a[href]');
@@ -354,11 +221,12 @@
   // ---------- page views ----------
   function reportHealth() {
     const surface = C.surface();
+    const seen = takeStats();
     const bySelector = SEL.thumbAnchors.map((sel) => { try { return document.querySelectorAll(sel).length; } catch (e) { return -1; } });
-    bySelector.push(genericMatches); // last entry: thumbnail-sized generic fallback matches
+    bySelector.push(seen.generic); // last entry: thumbnail-sized generic fallback matches
     const thumbs = buttons.size;
     const data = {
-      surface, thumbs, bySelector, scans, scanMs: Math.round(scanMs), sinceLoadMs: Date.now() - pageViewStart,
+      surface, thumbs, bySelector, scans: seen.n, scanMs: Math.round(seen.ms), sinceLoadMs: Date.now() - pageViewStart,
       expectThumbs: ['home', 'search', 'channel', 'playlist', 'subscriptions', 'watch'].includes(surface),
     };
     if (surface === 'watch') {
@@ -367,10 +235,9 @@
       data.player = root.WLSel.whichIndex(document, 'player');
     }
     C.logEvent('selector_health', data);
-    C.logEvent('timing', { name: 'content_scan', ms: Math.round(scanMs), n: scans });
+    C.logEvent('timing', { name: 'content_scan', ms: Math.round(seen.ms), n: seen.n });
     const hovers = C.exposedCounts.get('thumb_add_button');
     if (hovers) C.logEvent('feature_exposed', { featureId: 'thumb_add_button', count: hovers, summary: true });
-    scanMs = 0; scans = 0;
   }
 
   let extReported = false;
@@ -389,7 +256,7 @@
     C.newPageView();
     pageViewStart = Date.now();
     C.closeMenu();
-    for (const [k, v] of hist) if (!v) hist.delete(k); // a video finished since then is now watched
+    for (const [k, v] of hist) if (!v || v.partial) hist.delete(k); // may have been watched (further) since then
     queueScan();
     const s = C.surface();
     if (s === 'search') {
