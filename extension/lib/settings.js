@@ -42,6 +42,8 @@
       label: 'Show the add-to-library icon on thumbnails' },
     { key: 'thumbCorner', section: 'YouTube page', type: 'select', default: 'top-left',
       options: ['top-left', 'top-right', 'bottom-left'], label: 'Thumbnail icon corner' },
+    { key: 'hideWatched', section: 'YouTube page', type: 'bool', default: false,
+      label: 'Hide watched videos on channel pages', help: 'The same switch as "Hide watched" next to Latest / Popular / Oldest on a channel\'s Videos tab. Partly watched videos stay.' },
     { key: 'watchButton', section: 'YouTube page', type: 'bool', default: true,
       label: 'Show the library button next to Like/Share' },
     { key: 'homeShelf', section: 'YouTube page', type: 'bool', default: false,

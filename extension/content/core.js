@@ -11,7 +11,7 @@
 
   // After an update or reload of the add-on, its new scripts start in pages that still show the old ones'
   // buttons, which no longer do anything: clear those away first.
-  document.querySelectorAll('.wl-tb, .wl-wb, .wl-shelf, .wl-toast, .wl-menu, .wl-resume, .wl-countdown').forEach((n) => n.remove());
+  document.querySelectorAll('.wl-tb, .wl-hide-watched, .wl-wb, .wl-shelf, .wl-toast, .wl-menu, .wl-resume, .wl-countdown').forEach((n) => n.remove());
 
   function send(msg) { return browser.runtime.sendMessage(msg); }
 

@@ -59,6 +59,21 @@
 .wl-toast.wl-show { transform: none; opacity: 1; pointer-events: auto; visibility: visible; }
 .wl-toast button { border: 0; background: none; color: #8ab4f8; font: 600 14px Roboto, Arial, sans-serif; cursor: pointer; padding: 0; }
 
+/* channel page: "Hide watched", next to Latest / Popular / Oldest */
+ytd-rich-grid-renderer[data-wl-hide-watched] ytd-rich-item-renderer[data-wl-watched] { display: none !important; }
+/* YouTube gives the first card of each row its own margin; with cards hidden the rows fall differently, so space all alike */
+ytd-rich-grid-renderer[data-wl-hide-watched] ytd-rich-item-renderer { margin-left: 0 !important; margin-right: var(--ytd-rich-grid-item-margin, 16px) !important; }
+.wl-hide-watched {
+  flex: none; align-self: center; height: 32px; margin: 0 0 0 12px; padding: 0 12px; border: 0; border-radius: 8px; cursor: pointer;
+  font: 500 14px/20px Roboto, Arial, sans-serif; white-space: nowrap;
+  background: rgba(0,0,0,.05); color: #0f0f0f;
+}
+.wl-hide-watched:hover { background: rgba(0,0,0,.1); }
+.wl-hide-watched[aria-pressed="true"] { background: #0f0f0f; color: #fff; }
+html[dark] .wl-hide-watched { background: rgba(255,255,255,.1); color: #f1f1f1; }
+html[dark] .wl-hide-watched:hover { background: rgba(255,255,255,.2); }
+html[dark] .wl-hide-watched[aria-pressed="true"] { background: #f1f1f1; color: #0f0f0f; }
+
 /* watch page button, next to Like/Share */
 .wl-wb { display: inline-flex; align-items: center; margin-left: 8px; height: 36px; flex: none; }
 .wl-wb button {

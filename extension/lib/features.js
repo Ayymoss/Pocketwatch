@@ -75,6 +75,7 @@
     { id: 'evening_remove', name: 'Fill my evening: remove an item', surfaces: ['extension_popup', 'library_page', 'extension_sidebar'], added: '2026-12-18' },
     { id: 'evening_stop', name: 'Fill my evening: stop a run', surfaces: ['extension_popup', 'library_page', 'extension_sidebar', 'watch'], added: '2026-12-18' },
     { id: 'evening_countdown', name: 'Next-in-run countdown (Play now)', surfaces: ['watch'], added: '2026-12-18' },
+    { id: 'hide_watched', name: '"Hide watched" on channel pages', surfaces: ['channel'], added: '2026-12-30' },
     { id: 'home_shelf', name: '"From your library" shelf on the YouTube home page', surfaces: ['home'], added: '2026-12-18' },
     { id: 'series_add_rest', name: 'Add the rest of this series (linked parts)', surfaces: ['library_page', 'extension_sidebar'], added: '2026-12-18' },
     { id: 'series_drag_in', name: 'Drag a video into a series', surfaces: ['library_page', 'extension_sidebar'], added: '2026-12-18' },

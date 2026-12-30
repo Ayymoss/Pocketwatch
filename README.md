@@ -13,6 +13,8 @@ items listed under "Not built" below.
 - a green tick on thumbnails of videos you've watched before but never saved (anything listed in Completed →
   Watch history: watched here, in your YouTube history, or a Google Takeout import); hover for when, click to add.
   Partly watched ones get a progress ring instead (finished = the completion percentage in Settings)
+- **Hide watched** on a channel's Videos and Live tabs, next to Latest / Popular / Oldest: hides everything with a
+  green tick. It stays on for every channel until you switch it off
 - progress tracking and resume, the "Resume from…?" prompt and automatic completion (with Undo).
   SponsorBlock's automatic skips are not counted as your seeks.
 - **chapters**: per-chapter progress, a clickable chapter strip in details, and "chapters ■■□□" in thumbnail

@@ -14,3 +14,4 @@ Sync with other devices.
 - Watching on in the miniplayer now counts
 - Undo now restores everything a change altered, and works for bulk actions too; bulk actions only touch the videos you can see
 - Series corrections are included in exports and backups; imports are checked before anything is saved
+- New: "Hide watched" next to Latest / Popular / Oldest on a channel's Videos tab

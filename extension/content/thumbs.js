@@ -3,14 +3,12 @@
   const { url: U } = root.WL;
   const { first, closest, SEL } = root.WLSel;
   const C = root.WLC;
+  const W = root.WLWatched;
   const { onScan, queueScan, takeStats, surfaceOf, cardInfo } = root.WLScan;
   const processed = new WeakMap(); // host -> button
   const buttons = new Set();
   let pageViewStart = Date.now();
   // videos not in the library that the activity log says I've watched: id -> { ts, source, pct } or null
-  const hist = new Map();
-  const histPending = new Set();
-  let histTimer = null;
   let healthTimer = null;
 
   // icon path data (stroke width, d); built with DOM APIs, no innerHTML
@@ -52,13 +50,13 @@
   function render(btn) {
     const id = btn.dataset.vid;
     const st = C.stateOf(id);
-    const shows = JSON.stringify([id, st, st ? null : hist.get(id)]);
+    const shows = JSON.stringify([id, st, st ? null : W.get(id)]);
     if (btn._shows === shows) return; // nothing to redraw (YouTube's page has many of these)
     btn._shows = shows;
     btn.dataset.state = st ? st.status : 'none';
     btn.style.removeProperty('--wl-pct');
     let child;
-    const h = !st && hist.get(id);
+    const h = !st && W.get(id);
     if (h) {
       btn.dataset.state = h.partial ? 'partial' : 'watched';
       if (h.partial) {
@@ -162,7 +160,7 @@
     if (!btn) { const card = closest(a, 'card'); if (card && card !== host && card.querySelector('.wl-tb')) return; }
     if (!id) { if (btn) btn.hidden = true; return; }
     if (btn && btn.hidden) btn.hidden = false;
-    if (!hist.has(id) && !C.stateOf(id)) queueHistory(id);
+    W.want(id);
     if (!btn) { btn = makeButton(host, a, id); processed.set(host, btn); }
     else markHost(host);
     if (btn.dataset.vid !== id && (btn._anchor === a || !btn._anchor.isConnected || U.videoIdFrom(btn._anchor.getAttribute('href'), location.origin) !== btn.dataset.vid)) {
@@ -185,23 +183,7 @@
   C.onIndex(refresh);
   document.addEventListener('visibilitychange', C.guard('thumbs_visible', () => { if (stale && !document.hidden) refresh(); }));
 
-  // ---------- watched before (not in the library): ask the background about new ids in batches ----------
-  function queueHistory(id) {
-    if (histPending.has(id)) return;
-    histPending.add(id);
-    if (!histTimer) histTimer = setTimeout(C.guard('watched_lookup', lookupHistory), 250);
-  }
-  async function lookupHistory() {
-    histTimer = null;
-    const ids = [...histPending].slice(0, 200);
-    for (const id of ids) histPending.delete(id);
-    if (histPending.size) histTimer = setTimeout(C.guard('watched_lookup', lookupHistory), 250);
-    const res = await C.send({ type: 'watchedIn', ids }).catch(() => null);
-    if (!res) { for (const id of ids) hist.set(id, null); return; }
-    if (hist.size > 5000) hist.clear();
-    for (const id of ids) hist.set(id, res[id] || null);
-    for (const b of buttons) if (res[b.dataset.vid]) render(b);
-  }
+  W.onChange(() => { for (const b of buttons) render(b); });
 
   // ---------- navigation intents (what led me to a video) ----------
   function onLinkClick(ev) {
@@ -256,7 +238,6 @@
     C.newPageView();
     pageViewStart = Date.now();
     C.closeMenu();
-    for (const [k, v] of hist) if (!v || v.partial) hist.delete(k); // may have been watched (further) since then
     queueScan();
     const s = C.surface();
     if (s === 'search') {

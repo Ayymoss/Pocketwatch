@@ -63,6 +63,10 @@
       '.yt-content-metadata-view-model__metadata-text', '.ytp-videowall-still-info-author',
       'a[href^="/@"]',
     ],
+    // a channel's Videos / Live tab: the grid, its cards, and the Latest / Popular / Oldest buttons
+    channelGrid: ['ytd-browse[page-subtype="channels"]:not([hidden]) ytd-rich-grid-renderer'],
+    channelCard: ['ytd-rich-item-renderer'],
+    channelSortBar: ['#header chip-bar-view-model [role="tablist"]', '#header chip-bar-view-model', '#header yt-chip-cloud-renderer #chips'],
     // watch page
     actionBar: [
       'ytd-watch-metadata #top-level-buttons-computed',
